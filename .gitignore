@@ -1,5 +1,7 @@
 node_modules/
 client/dist/
 server/.env
+server/private-uploads/
+server/product-images/
 .DS_Store
 npm-debug.log*

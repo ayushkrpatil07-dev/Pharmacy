@@ -3,17 +3,12 @@ import mongoose from "mongoose";
 import app from "./app.js";
 
 const port = Number(process.env.PORT) || 4000;
-const mongoUri = process.env.MONGODB_URI;
-
-if (!mongoUri) {
-  console.error("MONGODB_URI is required. Set it in server/.env.");
-  process.exit(1);
-}
+const mongoUri = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/pharmacy_marketplace";
 
 try {
   await mongoose.connect(mongoUri);
-  app.listen(port, () => {
-    console.log(`Aushadhi Market API listening on http://localhost:${port}`);
+  app.listen(port, "0.0.0.0", () => {
+    console.log(`PharmaConnect API listening on port ${port}`);
   });
 } catch (error) {
   console.error("Could not connect to MongoDB:", error.message);
