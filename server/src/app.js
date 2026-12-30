@@ -63,7 +63,7 @@ app.get("/api/health", (_request, response) => {
 app.get("/api/pharmacies", async (_request, response, next) => {
   try {
     const pharmacy = await Pharmacy.findOne({ isActive: true })
-      .select("name city area about address mapsUrl phone email pharmacistName licenseNumber")
+      .select("name city area about address latitude longitude phone email pharmacistName licenseNumber")
       .sort({ createdAt: 1 })
       .lean();
     const data = pharmacy ? [pharmacy] : [];
@@ -121,6 +121,7 @@ app.post("/api/medicine-searches", searchLimiter, async (request, response, next
       await Medicine.updateMany(
         { _id: { $in: matches.map((medicine) => medicine._id) }, isActive: true },
         { $inc: { searchCount: 1 } },
+        { timestamps: false },
       );
     }
     response.json({ matched: matches.length });
@@ -236,7 +237,7 @@ app.get("/api/medicines", async (request, response, next) => {
 
     const data = await Medicine.find(filter)
       .populate({ path: "pharmacy", match: { isActive: true }, select: "name city area" })
-      .select("name genericName manufacturer category strength price stock expiryDate usesSimpleInventory isCommon searchCount requiresPrescription pharmacy")
+      .select("name genericName manufacturer productType category strength price stock expiryDate usesSimpleInventory isCommon searchCount requiresPrescription pharmacy updatedAt")
       .select("+imageStorageKey")
       .sort({ name: 1 })
       .limit(100)
@@ -277,7 +278,7 @@ app.get("/api/medicines", async (request, response, next) => {
         const summary = batchSummary.get(medicine._id.toString());
         const simpleExpiryIsValid = medicine.expiryDate && medicine.expiryDate > new Date();
         const stock = medicine.usesSimpleInventory
-          ? (simpleExpiryIsValid ? medicine.stock : 0)
+          ? (medicine.productType === "store_product" || simpleExpiryIsValid ? medicine.stock : 0)
           : summary?.quantity || 0;
         const { imageStorageKey, usesSimpleInventory, ...publicMedicine } = medicine;
         return {

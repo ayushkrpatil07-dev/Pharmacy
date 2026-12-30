@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-const categories = ["Pain relief", "Wellness", "First aid", "Other"];
-const catalogFilters = ["All medicines", "Common", "Most selling", ...categories];
+const categories = [
+  "Pain relief", "Cold & cough", "Allergy relief", "Digestive care", "Vitamins & supplements",
+  "Oral rehydration", "Skin care", "First aid", "Medical devices", "Wound care", "Personal care",
+  "Baby care", "Hygiene", "Wellness", "Other",
+];
+const editableCategories = categories.filter((value) => !["Wellness", "Other"].includes(value));
+const catalogFilters = ["All products", "Common", "Most selling", ...categories];
 const staffNavigation = [["inventory", "Medicines"]];
 const adminNavigation = [["dashboard", "Overview"], ["inventory", "Medicines"], ["profile", "Pharmacy details"], ["prescriptions", "Prescription uploads"], ["enquiries", "Contact messages"]];
+const googleMapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+let googleMapsPromise;
 
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -33,7 +40,7 @@ function App() {
   const [pharmacies, setPharmacies] = useState([]);
   const [pharmaciesLoaded, setPharmaciesLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("All medicines");
+  const [category, setCategory] = useState("All products");
   const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -112,7 +119,7 @@ function App() {
         medicine.genericName,
         medicine.manufacturer,
       ].filter(Boolean).some((value) => value.toLowerCase().includes(term));
-      const matchesCategory = category === "All medicines" ||
+      const matchesCategory = category === "All products" ||
         (category === "Common" ? medicine.isCommon :
           category === "Most selling" ? medicine.soldCount > 0 : medicine.category === category);
       return matchesTerm && matchesCategory;
@@ -195,7 +202,7 @@ function App() {
       await action(formElement ? new FormData(formElement) : new FormData());
       setNotice(successMessage);
       setRevision((value) => value + 1);
-      formElement?.reset();
+      if (formElement?.dataset.preserveValues !== "true") formElement?.reset();
     } catch (error) {
       setNotice(error.message);
     }
@@ -244,7 +251,7 @@ function App() {
     setRecords({});
     setActiveTab("catalog");
     setSearch("");
-    setCategory("All medicines");
+    setCategory("All products");
     setAuthView("login");
     setAdminMode(false);
     setNotice("");
@@ -487,13 +494,13 @@ function Brand({ footer = false, onClick }) {
 
 function StorefrontHero({ pharmacy, onContact, onUpload }) {
   const fullAddress = [...new Set([pharmacy?.address, pharmacy?.area, pharmacy?.city].filter(Boolean))].join(", ");
-  const mapsUrl = getGoogleMapsUrl(pharmacy?.mapsUrl, fullAddress);
+  const mapsUrl = getGoogleMapsUrl(pharmacy?.latitude, pharmacy?.longitude);
   return (
     <section className="storefront-hero content-width">
       <div className="storefront-copy">
         <span className="eyebrow">YOUR LOCAL PHARMACY</span>
         <h1>{pharmacy?.name || "PharmaConnect"}</h1>
-        <p>Browse available medicines, check prices and expiry dates, then prepare a selection estimate.</p>
+        <p>Browse medicines and medical-store products, check prices and availability, then prepare a selection estimate.</p>
         <div className="storefront-actions">
           <a className="button button-primary" href="#catalog">Browse medicines</a>
           <button className="button button-outline" type="button" onClick={onUpload} disabled={!pharmacy}>Upload prescription</button>
@@ -509,28 +516,135 @@ function StorefrontHero({ pharmacy, onContact, onUpload }) {
           </dl>
         ) : <p className="field-note">Pharmacy details are being set up. Please check back soon.</p>}
         {mapsUrl && <a className="map-link" href={mapsUrl} target="_blank" rel="noreferrer">View location on Google Maps ↗</a>}
+        {!mapsUrl && pharmacy && <span className="field-note">Map location has not been selected yet.</span>}
         <button className="text-button" type="button" onClick={onContact} disabled={!pharmacy}>Contact pharmacy</button>
       </aside>
     </section>
   );
 }
 
-function getGoogleMapsUrl(savedUrl, address) {
-  if (savedUrl) {
-    try {
-      const url = new URL(savedUrl);
-      if (url.protocol === "https:" && (
-        url.hostname === "maps.app.goo.gl" ||
-        url.hostname === "goo.gl" ||
-        url.hostname === "maps.google.com" ||
-        url.hostname === "google.com" ||
-        url.hostname.endsWith(".google.com")
-      )) return url.href;
-    } catch {
-      return address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
-    }
+function getGoogleMapsUrl(latitude, longitude) {
+  if (latitude === null || latitude === undefined || latitude === "" ||
+      longitude === null || longitude === undefined || longitude === "") return "";
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) return "";
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+}
+
+function loadGoogleMaps() {
+  if (!googleMapsApiKey) return Promise.reject(new Error("Set VITE_GOOGLE_MAPS_API_KEY to enable the interactive Google Map."));
+  if (window.google?.maps) return Promise.resolve(window.google.maps);
+  if (!googleMapsPromise) {
+    googleMapsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(googleMapsApiKey)}&v=weekly`;
+      script.async = true;
+      script.defer = true;
+      script.onload = () => window.google?.maps
+        ? resolve(window.google.maps)
+        : reject(new Error("Google Maps loaded without its map library."));
+      script.onerror = () => reject(new Error("Could not load Google Maps. Check the API key and Maps JavaScript API settings."));
+      document.head.append(script);
+    }).catch((error) => {
+      googleMapsPromise = undefined;
+      throw error;
+    });
   }
-  return address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
+  return googleMapsPromise;
+}
+
+function GoogleMapPicker({ initialLatitude, initialLongitude }) {
+  const mapElement = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const [latitude, setLatitude] = useState(initialLatitude === null || initialLatitude === undefined ? "" : String(initialLatitude));
+  const [longitude, setLongitude] = useState(initialLongitude === null || initialLongitude === undefined ? "" : String(initialLongitude));
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    loadGoogleMaps().then((maps) => {
+      if (!active || !mapElement.current) return;
+      const selectedPoint = parseCoordinates(latitude, longitude);
+      const map = new maps.Map(mapElement.current, {
+        center: selectedPoint || { lat: 19.7515, lng: 75.7139 },
+        zoom: selectedPoint ? 16 : 6,
+        streetViewControl: false,
+        mapTypeControl: true,
+        fullscreenControl: true,
+      });
+      mapRef.current = map;
+      map.addListener("click", (event) => {
+        if (!event.latLng) return;
+        const point = { lat: event.latLng.lat(), lng: event.latLng.lng() };
+        setLatitude(point.lat.toFixed(6));
+        setLongitude(point.lng.toFixed(6));
+        placeMapMarker(maps, map, point, markerRef, setLatitude, setLongitude);
+      });
+      setMapReady(true);
+    }).catch((error) => {
+      if (active) setMapError(error.message);
+    });
+    return () => {
+      active = false;
+      markerRef.current?.setMap(null);
+      markerRef.current = null;
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const point = parseCoordinates(latitude, longitude);
+    const map = mapRef.current;
+    if (!mapReady || !map || !window.google?.maps) return;
+    if (!point) {
+      markerRef.current?.setMap(null);
+      markerRef.current = null;
+      return;
+    }
+    map.panTo(point);
+    map.setZoom(16);
+    placeMapMarker(window.google.maps, map, point, markerRef, setLatitude, setLongitude);
+  }, [latitude, longitude, mapReady]);
+
+  return (
+    <div className="full-field map-picker">
+      <div className="map-picker-heading"><strong>Choose pharmacy location</strong><span>Click the map or drag the pin to the exact shop entrance.</span></div>
+      <div className="google-map-canvas" ref={mapElement} role="application" aria-label="Interactive Google Maps location picker" />
+      {mapError && <p className="field-note" role="status">{mapError} You can still enter the coordinates below.</p>}
+      <div className="map-coordinate-fields">
+        <Field label="Latitude" name="latitude" type="number" step="any" min="-90" max="90" value={latitude} onChange={(event) => setLatitude(event.target.value)} required />
+        <Field label="Longitude" name="longitude" type="number" step="any" min="-180" max="180" value={longitude} onChange={(event) => setLongitude(event.target.value)} required />
+      </div>
+      <p className="field-note">Save the pin to make the public Google Maps button open this exact point.</p>
+    </div>
+  );
+}
+
+function parseCoordinates(latitude, longitude) {
+  if (latitude === "" || longitude === "") return null;
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  return Number.isFinite(lat) && lat >= -90 && lat <= 90 && Number.isFinite(lng) && lng >= -180 && lng <= 180
+    ? { lat, lng }
+    : null;
+}
+
+function placeMapMarker(maps, map, point, markerRef, setLatitude, setLongitude) {
+  if (!map) return null;
+  if (markerRef.current) {
+    markerRef.current.setPosition(point);
+    return markerRef.current;
+  }
+  markerRef.current = new maps.Marker({ map, position: point, draggable: true });
+  markerRef.current.addListener("dragend", (event) => {
+    if (!event.latLng) return;
+    setLatitude(event.latLng.lat().toFixed(6));
+    setLongitude(event.latLng.lng().toFixed(6));
+  });
+  return markerRef.current;
 }
 
 function PublicPrescriptionUpload({ onSubmit, onBack, pharmacyReady }) {
@@ -564,13 +678,13 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
   const mostSelling = [...catalog].filter((medicine) => medicine.soldCount > 0)
     .sort((left, right) => right.soldCount - left.soldCount).slice(0, 4);
   const commonMedicines = catalog.filter((medicine) => medicine.isCommon).slice(0, 4);
-  const showHighlights = category === "All medicines" && !search.trim();
+  const showHighlights = category === "All products" && !search.trim();
   return (
     <>
       <section className="catalog-section content-width customer-catalog" id="catalog">
-        <PageHeading eyebrow="MEDICINE CATALOGUE" title="Find your medicine" />
+        <PageHeading eyebrow="PHARMACY CATALOGUE" title="Medicines & store products" />
         <div className="catalog-toolbar">
-          <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search medicines or company" aria-label="Search medicines or company" /></label>
+          <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search products or company" aria-label="Search products or company" /></label>
           <div className="category-list">
             {catalogFilters.map((item) => <button className={`category-chip${category === item ? " selected" : ""}`} key={item} type="button" aria-pressed={category === item} onClick={() => onCategory(item)}>{item}</button>)}
           </div>
@@ -579,7 +693,7 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
           <FeaturedMedicines title="Most selling" medicines={mostSelling} emptyText="No completed bills yet." />
           {commonMedicines.length > 0 && <FeaturedMedicines title="Common medicines" medicines={commonMedicines} />}
         </>}
-        <h2 className="catalog-list-title">{category === "All medicines" ? "All medicines" : category}</h2>
+        <h2 className="catalog-list-title">{category === "All products" ? "All products" : category}</h2>
         {catalog.length ? (
           <div className="product-grid medicine-grid">
             {catalog.map((medicine) => (
@@ -588,14 +702,15 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
                   {medicine.imageUrl ? <img className="medicine-image" src={medicine.imageUrl} alt={medicine.name} /> : <span className="product-symbol" aria-hidden="true">+</span>}
                 </div>
                 <div className="product-info">
-                  <span className="product-category">{medicine.category}</span>
+                  <span className="product-category">{medicine.productType === "store_product" ? "Store product" : "Medicine"} · {medicine.category}</span>
                   <h3>{medicine.name}</h3>
                   <p className="medicine-company">Company: {medicine.manufacturer || "Not specified"}</p>
                   <div className="medicine-price">₹{Number(medicine.price).toFixed(2)}</div>
                   <div className="catalog-stock">
                     <span className="status-tag neutral-tag">{medicine.stockStatus} · {medicine.stock} units</span>
-                    <span>Expiry: {medicine.nextExpiry ? new Date(medicine.nextExpiry).toLocaleDateString() : "Not available"}</span>
+                    <span>{medicine.productType === "store_product" ? "Expiry: Not applicable" : `Expiry: ${medicine.nextExpiry ? new Date(medicine.nextExpiry).toLocaleDateString() : "Not available"}`}</span>
                   </div>
+                  {medicine.updatedAt && <time className="product-updated" dateTime={medicine.updatedAt}>Last updated: {new Date(medicine.updatedAt).toLocaleDateString()}</time>}
                   <button
                     className={selectedMedicineIds.includes(medicine._id) ? "button button-outline buy-button" : "button button-primary buy-button"}
                     type="button"
@@ -610,16 +725,16 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
               </article>
             ))}
           </div>
-        ) : <div className="empty-state">{category === "Most selling" ? "No completed sales yet." : "No medicines found."}</div>}
+        ) : <div className="empty-state">{category === "Most selling" ? "No completed sales yet." : "No products found."}</div>}
         <section className="selected-medicines panel" aria-labelledby="selected-medicines-heading">
           <div className="panel-heading">
-            <h2 id="selected-medicines-heading">Selected medicines</h2>
+            <h2 id="selected-medicines-heading">Selected items</h2>
             <span>{selectedMedicines.length} items</span>
           </div>
           {selectedMedicines.length ? (
             <div className="table-scroll">
               <table>
-                <thead><tr><th>Medicine</th><th>Quantity</th><th>Unit price</th><th>Amount</th><th></th></tr></thead>
+                <thead><tr><th>Item</th><th>Quantity</th><th>Unit price</th><th>Amount</th><th></th></tr></thead>
                 <tbody>{selectedMedicines.map((medicine) => (
                   <tr key={medicine._id}>
                     <td><strong>{medicine.name}</strong><small>{medicine.manufacturer || "Not specified"}</small></td>
@@ -631,7 +746,7 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
                 ))}</tbody>
               </table>
             </div>
-          ) : <p className="selected-empty">Choose a medicine with <strong>Buy now</strong> to add it here.</p>}
+          ) : <p className="selected-empty">Choose a product with <strong>Buy now</strong> to add it here.</p>}
           <div className="catalog-selection-bar">
             <strong>Total estimate: ₹{selectedTotal.toFixed(2)}</strong>
             <button className="button button-primary" type="button" disabled={!selectedMedicines.length} onClick={() => window.print()}>Generate PDF</button>
@@ -640,18 +755,18 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
         </section>
       </section>
 
-      <section className="pdf-sheet" aria-label="Medicine selection estimate receipt">
+      <section className="pdf-sheet" aria-label="Product selection estimate receipt">
         <header className="receipt-header">
           <Brand />
-          <span>MEDICINE SELECTION<br /><strong>PRICE ESTIMATE</strong></span>
+          <span>PRODUCT SELECTION<br /><strong>PRICE ESTIMATE</strong></span>
         </header>
-        <h1>Selection receipt</h1>
+        <h1>Selection estimate</h1>
         <p className="receipt-date">Prepared {new Date().toLocaleString()}</p>
         <table className="receipt-table">
-          <thead><tr><th>Medicine</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead>
+          <thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead>
           <tbody>{selectedMedicines.map((medicine) => (
             <tr key={medicine._id}>
-              <td><strong>{medicine.name}</strong><small>Company: {medicine.manufacturer || "Not specified"} · Expiry: {medicine.nextExpiry ? new Date(medicine.nextExpiry).toLocaleDateString() : "Not available"}</small></td>
+              <td><strong>{medicine.name}</strong><small>{medicine.productType === "store_product" ? "Medical-store product" : "Medicine"} · {medicine.manufacturer || "Not specified"} · Expiry: {medicine.productType === "store_product" ? "Not applicable" : medicine.nextExpiry ? new Date(medicine.nextExpiry).toLocaleDateString() : "Not available"}</small></td>
               <td>{medicine.quantity}</td>
               <td>₹{Number(medicine.price).toFixed(2)}</td>
               <td>₹{(medicine.quantity * medicine.price).toFixed(2)}</td>
@@ -659,7 +774,7 @@ function Catalog({ catalog, selectedMedicines, selectedMedicineIds, onToggleMedi
           ))}</tbody>
         </table>
         <div className="receipt-total"><span>Estimated total</span><strong>₹{selectedTotal.toFixed(2)}</strong></div>
-        <p className="receipt-note">Catalogue estimate only — this does not place an order or record payment. Confirm availability, price, and expiry with the pharmacy. Not a tax invoice.</p>
+        <p className="receipt-note">Catalogue estimate only — this does not place an order or record payment. Confirm availability, price, and medicine expiry with the pharmacy. Not a tax invoice.</p>
         <div className="receipt-footer">PharmaConnect · Thank you</div>
       </section>
     </>
@@ -698,7 +813,7 @@ function PharmacistContact({ pharmacy, onContact }) {
 
 function Dashboard({ data, loading, onNavigate, user }) {
   const cards = [
-    ["Active medicines", data?.medicines ?? "—", "inventory"],
+    ["Active products", data?.medicines ?? "—", "inventory"],
     ["Low stock", data?.lowStock ?? "—", "inventory"],
     ["Batches nearing expiry", data?.expiringBatches ?? "—", "inventory"],
     ["Open enquiries", data?.openEnquiries ?? "—", "enquiries"],
@@ -731,14 +846,14 @@ function AdminInsights({ data, onNavigate }) {
       </div>
       <div className="insight-grid">
         <div className="panel table-panel">
-          <div className="panel-heading"><h2>Most searched</h2></div>
+          <div className="panel-heading"><h2>Most searched products</h2></div>
           <div className="table-scroll"><table><thead><tr><th>Medicine</th><th>Searches</th></tr></thead><tbody>
             {data?.mostSearched?.map((medicine) => <tr key={medicine._id}><td>{medicine.name}<small>{medicine.category}</small></td><td>{medicine.searchCount}</td></tr>)}
             {!data?.mostSearched?.length && <tr><td colSpan="2" className="empty-cell">No searches recorded yet.</td></tr>}
           </tbody></table></div>
         </div>
         <div className="panel table-panel">
-          <div className="panel-heading"><h2>Recently added</h2><button className="text-button" type="button" onClick={() => onNavigate("inventory")}>Inventory</button></div>
+          <div className="panel-heading"><h2>Recently added products</h2><button className="text-button" type="button" onClick={() => onNavigate("inventory")}>Inventory</button></div>
           <div className="table-scroll"><table><thead><tr><th>Medicine</th><th>Added by</th><th>Date</th></tr></thead><tbody>
             {data?.recentMedicines?.map((medicine) => <tr key={medicine._id}><td>{medicine.name}<small>{medicine.manufacturer}</small></td><td>{medicine.createdBy?.name || "Unknown"}</td><td>{new Date(medicine.createdAt).toLocaleDateString()}</td></tr>)}
             {!data?.recentMedicines?.length && <tr><td colSpan="3" className="empty-cell">No medicines added yet.</td></tr>}
@@ -771,7 +886,7 @@ function Inventory({ user, inventory, pharmacies, pharmaciesLoaded, pharmacyId, 
   const pharmacySetupNeeded = user.role === "admin" && pharmaciesLoaded && pharmacies.length === 0;
   return (
     <section className="page content-width">
-      <PageHeading eyebrow="MEDICINE CATALOGUE" title="Medicines" description="Add and update medicine details, quantity, expiry, price and image in one place." />
+      <PageHeading eyebrow="PHARMACY INVENTORY" title="Medicines & products" description="Add medicines and everyday medical-store products with clear categories." />
       {pharmacyDataPending && <div className="empty-state">Loading your shop…</div>}
       {pharmacySetupNeeded && <div className="panel pharmacy-setup-prompt">
         <div><h2 className="form-title">Set up your shop</h2><p>Add the shop name once, then you can enter medicines directly from this page.</p></div>
@@ -785,43 +900,49 @@ function Inventory({ user, inventory, pharmacies, pharmaciesLoaded, pharmacyId, 
             if (body.get(field) === "") body.delete(field);
           }
           await api("/api/operations/medicines", { method: "POST", body });
-        }, "Medicine saved. Incomplete entries stay hidden until a name and price are added.")}>
-          <h2 className="form-title full-field">Add medicine</h2>
+        }, "Product saved. Incomplete entries stay hidden until a name and price are added.")}>
+          <h2 className="form-title full-field">Add a product</h2>
           {user.role === "admin" && !pharmacyId && <SelectField label="Pharmacy" name="pharmacyId" required options={pharmacies.map((p) => [p._id, p.name])} />}
-          <Field label="Medicine name" name="name" maxLength="150" />
-          <Field label="Company name" name="manufacturer" maxLength="150" />
+          <SelectField label="Product type" name="productType" defaultValue="medicine" options={[["medicine", "Medicine"], ["store_product", "Medical-store product"]]} required />
+          <SelectField label="Category" name="category" options={categories.map((value) => [value, value])} required />
+          <Field label="Product name" name="name" maxLength="150" />
+          <Field label="Company / brand" name="manufacturer" maxLength="150" />
           <Field label="Price ₹" name="price" type="number" step="0.01" min="0" />
           <Field label="Quantity" name="quantity" type="number" min="0" max="1000000" step="1" />
-          <Field label="Expiry date" name="expiryDate" type="date" />
-          <label className="field"><span>Medicine image (optional · JPEG, PNG, WebP · 3 MB max)</span><input name="image" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-          <button className="button button-primary" type="submit">Save medicine</button>
-          <p className="field-note full-field">Medicines need a name and price to appear to customers. Enter an expiry date when stock is above zero.</p>
+          <Field label="Expiry date (medicine only)" name="expiryDate" type="date" />
+          <label className="field"><span>Product image (optional · JPEG, PNG, WebP · 3 MB max)</span><input name="image" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+          <button className="button button-primary" type="submit">Save product</button>
+          <p className="field-note full-field">Products need a name and price to appear publicly. Enter an expiry date for medicines with stock.</p>
         </form>
       )}
       {editing && <form className="panel form-grid" onSubmit={(event) => {
         onSubmit(event, `/api/operations/medicines/${editing._id}`, "PATCH", (form) => ({
           name: form.get("name"),
           manufacturer: form.get("manufacturer"),
+          productType: form.get("productType"),
+          category: form.get("category"),
           price: form.get("price") === "" ? undefined : Number(form.get("price")),
           stock: form.get("quantity") === "" ? undefined : Number(form.get("quantity")),
           expiryDate: form.get("expiryDate") || undefined,
-        }), "Medicine updated.");
+        }), "Product updated.");
         setEditing(null);
       }}>
-        <h2 className="form-title full-field">Edit medicine</h2>
-        <Field label="Medicine name" name="name" defaultValue={editing.name} />
-        <Field label="Company name" name="manufacturer" defaultValue={editing.manufacturer || ""} />
+        <h2 className="form-title full-field">Edit product</h2>
+        <SelectField label="Product type" name="productType" defaultValue={editing.productType || "medicine"} options={[["medicine", "Medicine"], ["store_product", "Medical-store product"]]} required />
+        <SelectField label="Category" name="category" defaultValue={editing.category || "Pain relief"} options={categories.map((value) => [value, value])} required />
+        <Field label="Product name" name="name" defaultValue={editing.name} />
+        <Field label="Company / brand" name="manufacturer" defaultValue={editing.manufacturer || ""} />
         <Field label="Unit price ₹" name="price" type="number" step="0.01" min="0" defaultValue={editing.isDraft && (editing.price === 0 || editing.price === null) ? "" : editing.price} />
         <Field label="Quantity" name="quantity" type="number" min="0" max="1000000" step="1" defaultValue={editing.stock} />
-        <Field label="Expiry date" name="expiryDate" type="date" defaultValue={editing.expiryDate ? new Date(editing.expiryDate).toISOString().slice(0, 10) : ""} />
-        <p className="field-note full-field">Enter an expiry date whenever quantity is above zero.</p>
+        <Field label="Expiry date (medicine only)" name="expiryDate" type="date" defaultValue={editing.expiryDate ? new Date(editing.expiryDate).toISOString().slice(0, 10) : ""} />
+        <p className="field-note full-field">Medicine stock requires a valid future expiry date. Medical-store products do not use expiry tracking.</p>
         <div className="row-actions"><button className="button button-primary" type="submit">Save changes</button><button className="button button-quiet" type="button" onClick={() => setEditing(null)}>Cancel</button></div>
       </form>}
       <div className="panel table-panel">
-        <div className="panel-heading"><h2>Medicines</h2><span>{inventory.length} items</span></div>
-        <div className="table-scroll"><table><thead><tr><th>Image</th><th>Medicine</th><th>Company</th><th>Quantity</th><th>Expiry</th><th>Price</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          {inventory.map((item) => <tr key={item._id}><td>{item.imageUrl ? <img className="inventory-image" src={item.imageUrl} alt="" /> : "—"}</td><td><strong>{item.name || "Untitled draft"}</strong></td><td>{item.manufacturer || "Not specified"}</td><td>{item.stock}</td><td>{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : "—"}</td><td>₹{Number(item.price).toFixed(2)}</td><td><span className="status-tag">{item.isDraft ? "Draft · hidden" : "Published"}</span></td><td><div className="row-actions">{["admin", "manager"].includes(user.role) && <><button className="text-button" type="button" onClick={() => setEditing(item)}>Edit</button><button className="text-button" type="button" onClick={() => onMutate(() => api(`/api/operations/medicines/${item._id}`, { method: "DELETE" }), "Medicine archived.")}>Delete</button></>}</div></td></tr>)}
-          {!inventory.length && <tr><td colSpan="8" className="empty-cell">No medicines yet. Add one above.</td></tr>}
+        <div className="panel-heading"><h2>Inventory</h2><span>{inventory.length} items</span></div>
+        <div className="table-scroll"><table><thead><tr><th>Image</th><th>Product</th><th>Type</th><th>Category</th><th>Company / brand</th><th>Quantity</th><th>Expiry</th><th>Price</th><th>Last updated</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          {inventory.map((item) => <tr key={item._id}><td>{item.imageUrl ? <img className="inventory-image" src={item.imageUrl} alt="" /> : "—"}</td><td><strong>{item.name || "Untitled draft"}</strong></td><td>{item.productType === "store_product" ? "Store product" : "Medicine"}</td><td>{item.category}</td><td>{item.manufacturer || "Not specified"}</td><td>{item.stock}</td><td>{item.productType === "store_product" ? "—" : item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : "—"}</td><td>₹{Number(item.price).toFixed(2)}</td><td>{item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : "—"}</td><td><span className="status-tag">{item.isDraft ? "Draft · hidden" : "Published"}</span></td><td><div className="row-actions">{["admin", "manager"].includes(user.role) && <><button className="text-button" type="button" onClick={() => setEditing(item)}>Edit</button><button className="text-button" type="button" onClick={() => onMutate(() => api(`/api/operations/medicines/${item._id}`, { method: "DELETE" }), "Product archived.")}>Delete</button></>}</div></td></tr>)}
+          {!inventory.length && <tr><td colSpan="11" className="empty-cell">No products yet. Add one above.</td></tr>}
         </tbody></table></div>
       </div>
     </section>
@@ -980,8 +1101,8 @@ function PharmacyProfile({ pharmacies, onSubmit, onNavigate }) {
     : "/api/operations/pharmacies";
   return (
     <section className="page content-width">
-      <PageHeading eyebrow="PUBLIC PHARMACY DETAILS" title="Pharmacy profile" description="These details are shown on the public medicine catalogue. Keep them accurate and up to date." />
-      <form className="panel form-grid" onSubmit={(event) => onSubmit(event, endpoint, pharmacy ? "PATCH" : "POST", (form) => Object.fromEntries(form), "Pharmacy details saved.")}>
+      <PageHeading eyebrow="PUBLIC PHARMACY DETAILS" title="Pharmacy profile" description="These details are shown on the public pharmacy storefront. Keep them accurate and up to date." />
+      <form className="panel form-grid" data-preserve-values="true" onSubmit={(event) => onSubmit(event, endpoint, pharmacy ? "PATCH" : "POST", (form) => Object.fromEntries(form), "Pharmacy details saved.")}>
         <h2 className="form-title full-field">{pharmacy ? "Update shop details" : "Set up your one shop"}</h2>
         <Field label="Shop name" name="name" defaultValue={pharmacy?.name || ""} minLength="2" maxLength="150" required />
         <Field label="Pharmacy licence number" name="licenseNumber" defaultValue={pharmacy?.licenseNumber || ""} maxLength="100" required />
@@ -990,7 +1111,11 @@ function PharmacyProfile({ pharmacies, onSubmit, onNavigate }) {
         <Field label="Area" name="area" defaultValue={pharmacy?.area || ""} maxLength="120" />
         <Field label="Phone" name="phone" type="tel" defaultValue={pharmacy?.phone || ""} maxLength="24" />
         <Field label="Email" name="email" type="email" defaultValue={pharmacy?.email || ""} maxLength="254" />
-        <Field label="Google Maps link (optional)" name="mapsUrl" type="url" defaultValue={pharmacy?.mapsUrl || ""} maxLength="1000" placeholder="https://maps.google.com/..." />
+        <GoogleMapPicker
+          key={pharmacy?._id || "new-pharmacy"}
+          initialLatitude={pharmacy?.latitude}
+          initialLongitude={pharmacy?.longitude}
+        />
         <button className="button button-primary full-field" type="submit">Save pharmacy profile</button>
       </form>
       {pharmacy && <div className="panel pharmacy-setup-prompt"><div><h2 className="form-title">{pharmacy.name}</h2><p>One pharmacy profile is available for this admin account.</p></div><button className="button button-outline" type="button" onClick={() => onNavigate("inventory")}>Manage medicines</button></div>}

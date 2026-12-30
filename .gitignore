@@ -1,6 +1,7 @@
 node_modules/
 client/dist/
 server/.env
+client/.env.local
 server/private-uploads/
 server/product-images/
 .DS_Store

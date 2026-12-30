@@ -90,6 +90,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .storefront-details dd a { text-decoration: underline; text-underline-offset: 3px; }
 .map-link { display: inline-flex; margin-top: 3px; color: var(--blue-deep); font-size: 9px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .storefront-details .text-button { display: block; margin-top: 12px; }
+.map-picker { display: grid; gap: 10px; }
+.map-picker-heading strong, .map-picker-heading span { display: block; }
+.map-picker-heading strong { color: var(--blue-deep); font-size: 11px; }
+.map-picker-heading span { margin-top: 4px; color: var(--blue-muted); font-size: 9px; }
+.google-map-canvas { width: 100%; min-height: 340px; border: 1px solid var(--line); border-radius: 8px; background: var(--blue-pale); }
+.map-coordinate-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .trust-strip { display: flex; justify-content: center; gap: 11%; border-bottom: 1px solid var(--line); padding: 19px 6%; background: var(--paper); }
 .trust-strip > div { display: flex; align-items: center; gap: 9px; }
 .trust-icon { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9px; color: var(--blue-deep); background: var(--blue-pale); }
@@ -134,6 +140,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .product-symbol { display: grid; width: 60px; height: 60px; place-items: center; border: 1px solid var(--blue); border-radius: 18px; color: var(--blue-deep); background: var(--blue-light); font-size: 30px; }
 .product-info { padding: 14px; }
 .product-category { color: var(--blue-muted); font-size: 8px; font-weight: 750; letter-spacing: .9px; text-transform: uppercase; }
+.product-updated { display: block; margin-top: 7px; color: var(--blue-muted); font-size: 8px; }
 .product-info h3 { margin: 6px 0 3px; color: var(--blue-deep); font-size: 13px; font-weight: 700; }
 .product-info p { margin: 0; color: var(--blue-muted); font-size: 9px; }
 .product-info .medicine-company { margin-top: 5px; }
@@ -274,6 +281,8 @@ button.metric-card:hover { border-color: var(--blue-strong); background: var(--b
   .storefront-copy h1 { font-size: 42px; }
   .storefront-details { padding: 16px; }
   .hero-art { min-height: 210px; }
+  .google-map-canvas { min-height: 260px; }
+  .map-coordinate-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .art-circle { width: 185px; }
   .art-cross { width: 92px; height: 92px; border-radius: 25px; font-size: 70px; }
   .art-label { right: calc(50% - 130px); bottom: 1px; }

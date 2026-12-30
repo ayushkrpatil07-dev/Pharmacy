@@ -51,7 +51,12 @@ const imageUpload = multer({
 });
 const staffRoles = ["admin", "manager", "pharmacist", "staff"];
 const inventoryRoles = ["admin", "manager", "pharmacist", "staff"];
-const medicineCategories = ["Pain relief", "Wellness", "First aid", "Other"];
+const productTypes = ["medicine", "store_product"];
+const productCategories = [
+  "Pain relief", "Cold & cough", "Allergy relief", "Digestive care", "Vitamins & supplements",
+  "Oral rehydration", "Skin care", "First aid", "Medical devices", "Wound care", "Personal care",
+  "Baby care", "Hygiene", "Wellness", "Other",
+];
 
 router.use(requireAuth);
 
@@ -121,7 +126,7 @@ router.get("/dashboard", allowRoles(...staffRoles), wrap(async (request, respons
 
 router.get("/pharmacies", allowRoles("admin"), wrap(async (_request, response) => {
   const data = await Pharmacy.find({ isActive: true })
-    .select("name city area address mapsUrl pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address latitude longitude pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
     .sort({ createdAt: 1 })
     .limit(1)
@@ -142,7 +147,7 @@ router.post("/pharmacies", allowRoles("admin"), wrap(async (request, response) =
   if (await Pharmacy.exists({ isActive: true })) {
     return response.status(409).json({ error: "This account can manage one active pharmacy only." });
   }
-  const profileError = validatePharmacyProfile(profile);
+  const profileError = validatePharmacyProfile(profile, { requireLocation: true });
   if (profileError) return response.status(400).json({ error: profileError });
   const pharmacy = await Pharmacy.create({
     slug: "pharmaconnect-main-shop",
@@ -158,7 +163,7 @@ router.get("/my-pharmacy", allowRoles(...staffRoles), wrap(async (request, respo
   if (!scope) return;
   const filter = scope === "all" ? { isActive: true } : { _id: scope, isActive: true };
   const data = await Pharmacy.find(filter)
-    .select("name city area address mapsUrl pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address latitude longitude pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
     .sort({ name: 1 })
     .lean();
@@ -170,7 +175,7 @@ router.patch("/pharmacies/:id/profile", allowRoles("admin", "manager"), wrap(asy
   const pharmacy = await Pharmacy.findById(request.params.id);
   if (!pharmacy) return response.status(404).json({ error: "Pharmacy not found." });
   if (!canAccessPharmacy(request, pharmacy.id)) return response.status(403).json({ error: "You cannot manage this pharmacy." });
-  const profileError = validatePharmacyProfile(request.body || {});
+  const profileError = validatePharmacyProfile(request.body || {}, { requireLocation: true });
   if (profileError) return response.status(400).json({ error: profileError });
   for (const [field, value] of Object.entries(pickPharmacyProfile(request.body || {}))) {
     if (request.body?.[field] !== undefined) {
@@ -189,7 +194,7 @@ router.get("/inventory", allowRoles(...staffRoles), wrap(async (request, respons
   const data = await Medicine.find(filter)
     .populate({ path: "pharmacy", select: "name city area" })
     .populate({ path: "createdBy", select: "name" })
-    .select("sku name genericName manufacturer category strength price stock expiryDate usesSimpleInventory isCommon createdBy requiresPrescription pharmacy isDraft")
+    .select("sku name genericName manufacturer productType category strength price stock expiryDate usesSimpleInventory isCommon createdBy requiresPrescription pharmacy isDraft updatedAt")
     .select("+imageStorageKey")
     .sort({ name: 1 })
     .lean();
@@ -252,6 +257,7 @@ router.post("/medicines", allowRoles("admin", "manager"), uploadLimiter, imageUp
       name,
       genericName: input.genericName?.trim() || "Not specified",
       manufacturer: input.manufacturer?.trim() || "Not specified",
+      productType: input.productType || "medicine",
       category: input.category || "Other",
       strength: input.strength?.trim() || "Not specified",
       price: hasPrice ? Number(input.price) : null,
@@ -284,7 +290,7 @@ router.patch("/medicines/:id", allowRoles("admin", "manager"), wrap(async (reque
     (request.body?.isCommon !== undefined && typeof request.body.isCommon !== "boolean") ||
     (request.body?.isActive !== undefined && typeof request.body.isActive !== "boolean")
   ) return response.status(400).json({ error: "Prescription and active flags must be true or false." });
-  const allowedFields = ["name", "genericName", "manufacturer", "category", "strength", "price", "stock", "expiryDate", "isCommon", "requiresPrescription", "isActive"];
+  const allowedFields = ["name", "genericName", "manufacturer", "productType", "category", "strength", "price", "stock", "expiryDate", "isCommon", "requiresPrescription", "isActive"];
   for (const field of allowedFields) {
     if (request.body?.[field] !== undefined) medicine[field] = request.body[field];
   }
@@ -793,7 +799,6 @@ const pharmacyProfileMaxLengths = {
   city: 120,
   area: 120,
   address: 500,
-  mapsUrl: 1000,
   phone: 24,
   email: 254,
   pharmacistName: 120,
@@ -801,7 +806,7 @@ const pharmacyProfileMaxLengths = {
   about: 1500,
 };
 
-function validatePharmacyProfile(input) {
+function validatePharmacyProfile(input, { requireLocation = false } = {}) {
   for (const [field, maxLength] of Object.entries(pharmacyProfileMaxLengths)) {
     if (input[field] !== undefined &&
       (typeof input[field] !== "string" || input[field].trim().length > maxLength)) {
@@ -810,31 +815,39 @@ function validatePharmacyProfile(input) {
   }
   if (input.name !== undefined && input.name.trim().length < 2) return "Shop name must have at least two characters.";
   if (input.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) return "Enter a valid pharmacy email.";
-  if (input.mapsUrl?.trim() && !isGoogleMapsUrl(input.mapsUrl.trim())) return "Use a valid HTTPS Google Maps link.";
+  const hasLatitude = input.latitude !== undefined && input.latitude !== null && input.latitude !== "";
+  const hasLongitude = input.longitude !== undefined && input.longitude !== null && input.longitude !== "";
+  if (hasLatitude !== hasLongitude) return "Select a location pin on the map.";
+  if (hasLatitude) {
+    if (!["string", "number"].includes(typeof input.latitude) ||
+        !["string", "number"].includes(typeof input.longitude) ||
+        (typeof input.latitude === "string" && !input.latitude.trim()) ||
+        (typeof input.longitude === "string" && !input.longitude.trim())) {
+      return "Select valid map coordinates.";
+    }
+    const latitude = Number(input.latitude);
+    const longitude = Number(input.longitude);
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+        !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      return "Select valid map coordinates.";
+    }
+  } else if (requireLocation) {
+    return "Select the pharmacy location on the map before saving.";
+  }
   return "";
 }
 
 function pickPharmacyProfile(input) {
-  return Object.fromEntries(
+  const fields = Object.fromEntries(
     Object.keys(pharmacyProfileMaxLengths)
       .filter((field) => typeof input[field] === "string")
       .map((field) => [field, input[field].trim()]),
   );
-}
-
-function isGoogleMapsUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && (
-      url.hostname === "maps.app.goo.gl" ||
-      url.hostname === "goo.gl" ||
-      url.hostname === "maps.google.com" ||
-      url.hostname === "google.com" ||
-      url.hostname.endsWith(".google.com")
-    );
-  } catch {
-    return false;
+  if (input.latitude !== undefined && input.longitude !== undefined) {
+    fields.latitude = Number(input.latitude);
+    fields.longitude = Number(input.longitude);
   }
+  return fields;
 }
 
 async function activePharmacyFilter(scope) {
@@ -855,7 +868,8 @@ function validMedicine(input) {
     optionalText(input.genericName, 150) &&
     optionalText(input.manufacturer, 150) &&
     optionalText(input.strength, 80) &&
-    (input.category === undefined || input.category === "" || medicineCategories.includes(input.category)) &&
+    (input.productType === undefined || productTypes.includes(input.productType)) &&
+    (input.category === undefined || input.category === "" || productCategories.includes(input.category)) &&
     priceValid;
 }
 
@@ -873,7 +887,7 @@ function validSimpleInventoryInput(input) {
     (!expiryMissing && expiryDate
       ? Number.isFinite(expiryDate.getTime()) && expiryDate > new Date()
       : expiryMissing) &&
-    (quantity === 0 || Boolean(expiryDate));
+    ((input.productType === "store_product" || quantity === 0) || Boolean(expiryDate));
 }
 
 function validUpdatedMedicine(medicine) {
@@ -881,11 +895,12 @@ function validUpdatedMedicine(medicine) {
     typeof medicine.genericName === "string" && medicine.genericName.trim().length <= 150 &&
     typeof medicine.manufacturer === "string" && medicine.manufacturer.trim().length <= 150 &&
     typeof medicine.strength === "string" && medicine.strength.trim().length <= 80 &&
-    medicineCategories.includes(medicine.category) &&
+    productTypes.includes(medicine.productType || "medicine") &&
+    productCategories.includes(medicine.category) &&
     (medicine.price === null || (Number.isFinite(medicine.price) && medicine.price >= 0)) &&
     Number.isInteger(medicine.stock) && medicine.stock >= 0 && medicine.stock <= 1_000_000 &&
     (medicine.expiryDate === null || (medicine.expiryDate instanceof Date && Number.isFinite(medicine.expiryDate.getTime()))) &&
-    (!medicine.usesSimpleInventory || medicine.stock === 0 ||
+    (medicine.productType === "store_product" || !medicine.usesSimpleInventory || medicine.stock === 0 ||
       (medicine.expiryDate instanceof Date && medicine.expiryDate > new Date()));
 }
 

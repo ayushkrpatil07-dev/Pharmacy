@@ -13,9 +13,14 @@ const medicineSchema = new mongoose.Schema(
     name: { type: String, trim: true, maxlength: 150, default: "" },
     genericName: { type: String, trim: true, maxlength: 150, default: "Not specified" },
     manufacturer: { type: String, required: true, trim: true, maxlength: 150, default: "Not specified" },
+    productType: { type: String, enum: ["medicine", "store_product"], default: "medicine", index: true },
     category: {
       type: String,
-      enum: ["Pain relief", "Wellness", "First aid", "Other"],
+      enum: [
+        "Pain relief", "Cold & cough", "Allergy relief", "Digestive care", "Vitamins & supplements",
+        "Oral rehydration", "Skin care", "First aid", "Medical devices", "Wound care", "Personal care",
+        "Baby care", "Hygiene", "Wellness", "Other",
+      ],
       default: "Other",
       index: true,
     },

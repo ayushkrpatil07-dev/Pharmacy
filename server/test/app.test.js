@@ -3,6 +3,8 @@ import { after, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import app from "../src/app.js";
+import Medicine from "../src/models/Medicine.js";
+import Pharmacy from "../src/models/Pharmacy.js";
 import User from "../src/models/User.js";
 
 after(async () => {
@@ -87,6 +89,43 @@ test("the administrator role has a database-level singleton index", () => {
     options.partialFilterExpression?.role === "admin");
 
   assert.equal(hasAdminSingletonIndex, true);
+});
+
+test("medical-store products accept meaningful categories without medicine expiry dates", async () => {
+  const product = new Medicine({
+    sku: "TEST-THERMOMETER",
+    pharmacy: new mongoose.Types.ObjectId(),
+    productType: "store_product",
+    name: "Digital Thermometer",
+    category: "Medical devices",
+    price: 180,
+    stock: 5,
+    usesSimpleInventory: true,
+  });
+
+  await product.validate();
+});
+
+test("pharmacy coordinates are limited to valid latitude and longitude ranges", async () => {
+  const pharmacy = new Pharmacy({
+    slug: "coordinate-test",
+    name: "Coordinate Test Pharmacy",
+    latitude: 18.5204,
+    longitude: 73.8567,
+  });
+  const invalidPharmacy = new Pharmacy({
+    slug: "invalid-coordinate-test",
+    name: "Invalid Coordinate Pharmacy",
+    latitude: 95,
+    longitude: 181,
+  });
+
+  await pharmacy.validate();
+  await assert.rejects(invalidPharmacy.validate(), (error) => {
+    assert.ok(error.errors.latitude);
+    assert.ok(error.errors.longitude);
+    return true;
+  });
 });
 
 test("pharmacy creation requires an authenticated administrator", async () => {
