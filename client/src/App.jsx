@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 const categories = ["Pain relief", "Wellness", "First aid", "Other"];
 const catalogFilters = ["All medicines", "Common", "Most selling", ...categories];
 const staffNavigation = [["inventory", "Medicines"]];
-const adminNavigation = [["inventory", "Medicines"]];
+const adminNavigation = [["dashboard", "Overview"], ["inventory", "Medicines"], ["profile", "Pharmacy details"], ["prescriptions", "Prescription uploads"], ["enquiries", "Contact messages"]];
 
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -25,7 +25,7 @@ function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authView, setAuthView] = useState("login");
-  const [loginMode, setLoginMode] = useState("user");
+  const [adminMode, setAdminMode] = useState(false);
   const [adminSetupAvailable, setAdminSetupAvailable] = useState(false);
   const [adminSetupStatusError, setAdminSetupStatusError] = useState("");
   const [activeTab, setActiveTab] = useState("catalog");
@@ -50,8 +50,12 @@ function App() {
     api("/api/auth/me")
       .then((session) => {
         if (!active) return;
-        setUser(session.user || null);
-        if (session.user?.role && session.user.role !== "customer") setActiveTab("inventory");
+        const admin = session.user?.role === "admin" ? session.user : null;
+        setUser(admin);
+        if (admin) {
+          setActiveTab("inventory");
+          setAdminMode(false);
+        }
       })
       .catch((error) => setAuthError(error.message))
       .finally(() => active && setAuthLoading(false));
@@ -67,14 +71,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) {
-      setCatalog([]);
-      setPharmacies([]);
-      setPharmaciesLoaded(false);
-      setSelectedMedicineIds([]);
-      setSelectedQuantities({});
-      return undefined;
-    }
     let active = true;
     api("/api/medicines")
       .then((medicineResult) => {
@@ -88,22 +84,25 @@ function App() {
         setPharmacies(pharmacyResult.data);
         setSelectedPharmacy((current) => pharmacyResult.data.some((pharmacy) => pharmacy._id === current)
           ? current
-          : pharmacyResult.data.length === 1 ? pharmacyResult.data[0]._id : "");
+          : pharmacyResult.data[0]?._id || "");
+        setEnquiryPharmacyId((current) => pharmacyResult.data.some((pharmacy) => pharmacy._id === current)
+          ? current
+          : pharmacyResult.data[0]?._id || "");
       })
       .catch((error) => active && setNotice(error.message))
       .finally(() => active && setPharmaciesLoaded(true));
     return () => { active = false; };
-  }, [user?.id, revision]);
+  }, [revision]);
 
   useEffect(() => {
     const query = search.trim();
-    if (user?.role !== "customer" || query.length < 2) return undefined;
+    if (query.length < 2) return undefined;
     const timer = setTimeout(() => {
       api("/api/medicine-searches", { method: "POST", body: { query } })
         .catch((error) => setNotice(error.message));
     }, 650);
     return () => clearTimeout(timer);
-  }, [search, user?.id, user?.role]);
+  }, [search]);
 
   const visibleCatalog = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -121,11 +120,7 @@ function App() {
   }, [catalog, search, category]);
 
   const isCustomer = user?.role === "customer";
-  const navigation = isCustomer
-    ? [["catalog", "Medicine catalogue"], ["enquiry", "Contact a pharmacy"]]
-    : user?.role === "admin" ? adminNavigation : staffNavigation.filter(([key]) =>
-      key !== "profile" && key !== "team" && key !== "audit" &&
-      (key !== "prescriptions" || ["pharmacist", "manager", "admin"].includes(user?.role)));
+  const navigation = user?.role === "admin" ? adminNavigation : staffNavigation;
   const selectedPharmacyId = user?.role === "admin" ? selectedPharmacy : user?.pharmacy || "";
   const scopeQuery = selectedPharmacyId ? `?pharmacyId=${encodeURIComponent(selectedPharmacyId)}` : "";
 
@@ -155,8 +150,7 @@ function App() {
         return { purchases, suppliers, inventory };
       }
       if (activeTab === "prescriptions") {
-        const endpoint = isCustomer ? "/api/operations/my-prescriptions" : `/api/operations/prescriptions${scopeQuery}`;
-        return { prescriptions: await api(endpoint) };
+        return { prescriptions: await api(`/api/operations/prescriptions${scopeQuery}`) };
       }
       if (activeTab === "sales") {
         const requests = [api(`/api/operations/sales${scopeQuery}`), api(`/api/operations/inventory${scopeQuery}`)];
@@ -212,19 +206,15 @@ function App() {
     setAuthError("");
     const values = Object.fromEntries(new FormData(event.currentTarget));
     try {
-      const result = await api(`/api/auth/${authView === "register" ? "register" : "login"}`, {
+      const result = await api("/api/auth/login", {
         method: "POST",
         body: values,
       });
-      if (authView === "login" && ((loginMode === "admin") !== (result.user.role === "admin"))) {
-        await api("/api/auth/logout", { method: "POST" });
-        throw new Error(loginMode === "admin"
-          ? "This account does not have admin access."
-          : "Choose Admin Login for this account.");
-      }
+      if (result.user.role !== "admin") throw new Error("This sign-in is for the pharmacy administrator only.");
       setUser(result.user);
       setRecords({});
-      setActiveTab(result.user.role === "customer" ? "catalog" : "inventory");
+      setActiveTab("inventory");
+      setAdminMode(false);
       setAuthView("");
     } catch (error) {
       setAuthError(error.message);
@@ -241,6 +231,7 @@ function App() {
       setRecords({});
       setActiveTab("inventory");
       setAdminSetupAvailable(false);
+      setAdminMode(false);
       setAuthView("");
     } catch (error) {
       setAuthError(error.message);
@@ -255,6 +246,7 @@ function App() {
     setSearch("");
     setCategory("All medicines");
     setAuthView("login");
+    setAdminMode(false);
     setNotice("");
   }
 
@@ -314,14 +306,40 @@ function App() {
     }, success);
   }
 
+  const catalogueView = (
+    <Catalog
+      catalog={visibleCatalog}
+      selectedMedicines={catalog.filter((medicine) => selectedMedicineIds.includes(medicine._id)).map((medicine) => ({
+        ...medicine,
+        quantity: selectedQuantities[medicine._id] || 1,
+      }))}
+      selectedMedicineIds={selectedMedicineIds}
+      onToggleMedicine={toggleMedicine}
+      onQuantity={updateMedicineQuantity}
+      search={search}
+      onSearch={setSearch}
+      category={category}
+      onCategory={setCategory}
+      pharmacies={pharmacies}
+      onContact={(pharmacyId) => {
+        setEnquiryPharmacyId(pharmacyId);
+        setActiveTab("enquiry");
+      }}
+    />
+  );
+
   if (authLoading) return <main className="loading-screen">Loading PharmaConnect…</main>;
 
   return (
     <div className={`app-shell${user ? " app-shell-authenticated" : ""}`} id="top">
       <header className="topbar">
-        <Brand onClick={user ? (event) => { event.preventDefault(); setActiveTab(user.role === "customer" ? "catalog" : "inventory"); } : undefined} />
+        <Brand onClick={user
+          ? (event) => { event.preventDefault(); setActiveTab("inventory"); }
+          : (event) => { event.preventDefault(); setAdminMode(false); setActiveTab("catalog"); }} />
         <div className="topbar-actions">
-          {user && <div className="account-actions"><button className="button button-quiet" onClick={logout} type="button">Sign out</button></div>}
+          {user
+            ? <div className="account-actions"><button className="button button-quiet" onClick={logout} type="button">Sign out</button></div>
+            : <button className="button button-outline" onClick={() => { setAdminMode((current) => !current); setAuthError(""); setAuthView("login"); }} type="button">{adminMode ? "Back to shop" : "Admin"}</button>}
         </div>
       </header>
 
@@ -336,15 +354,6 @@ function App() {
               <button className={activeTab === key ? "nav-tab active" : "nav-tab"} key={key} onClick={() => { setActiveTab(key); setNotice(""); }} type="button">{label}</button>
             ))}
           </nav>
-          {user.role === "admin" && pharmacies.length > 1 && (
-            <label className="pharmacy-picker">
-              <span>View pharmacy</span>
-              <select value={selectedPharmacy} onChange={(event) => setSelectedPharmacy(event.target.value)}>
-                <option value="">All pharmacies</option>
-                {pharmacies.map((pharmacy) => <option key={pharmacy._id} value={pharmacy._id}>{pharmacy.name}</option>)}
-              </select>
-            </label>
-          )}
         </aside>
       )}
 
@@ -352,64 +361,55 @@ function App() {
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
         {authError && !authView && <div className="toast error-toast" role="alert">{authError}<button type="button" onClick={() => setAuthError("")} aria-label="Dismiss error">×</button></div>}
 
-      {!user ? (
+      {!user && adminMode ? (
         <main className="auth-page">
           <section className="auth-card">
-            <h1>{authView === "register" ? "Create account" : authView === "admin-setup" ? "Set up administrator" : loginMode === "admin" ? "Admin login" : "User login"}</h1>
-            {authView === "login" && (
-              <div className="login-options" role="group" aria-label="Choose login type">
-                <button className={loginMode === "user" ? "login-option active" : "login-option"} type="button" aria-pressed={loginMode === "user"} onClick={() => { setLoginMode("user"); setAuthError(""); }}>User Login</button>
-                <button className={loginMode === "admin" ? "login-option active" : "login-option"} type="button" aria-pressed={loginMode === "admin"} onClick={() => { setLoginMode("admin"); setAuthError(""); }}>Admin Login</button>
-              </div>
-            )}
+            <h1>{authView === "admin-setup" ? "Create first admin" : "Admin sign in"}</h1>
             {authError && <p className="form-error" role="alert">{authError}</p>}
             <form className="form-stack" onSubmit={authView === "admin-setup" ? createAdminAccount : authenticate}>
-              {(authView === "register" || authView === "admin-setup") && <Field label="Name" name="name" minLength="2" maxLength="120" autoComplete="name" required />}
+              {authView === "admin-setup" && <Field label="Name" name="name" minLength="2" maxLength="120" autoComplete="name" required />}
               <Field label="Email" name="email" type="email" autoComplete="email" required />
               <Field label="Password" name="password" type="password" autoComplete={authView === "login" ? "current-password" : "new-password"} minLength={authView !== "login" ? "12" : undefined} required />
-              <button className="button button-primary button-wide" type="submit">{authView === "register" ? "Create account" : authView === "admin-setup" ? "Create administrator" : "Login"}</button>
+              <button className="button button-primary button-wide" type="submit">{authView === "admin-setup" ? "Create administrator" : "Sign in"}</button>
             </form>
             {authView === "admin-setup" ? (
-              <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthView("login"); }}>Back to admin login</button>
-            ) : authView === "register" ? (
-              <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthView(authView === "register" ? "login" : "register"); }}>
-                Back to login
-              </button>
-            ) : loginMode === "user" ? (
-              <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthView("register"); }}>
-                Create user account
-              </button>
-            ) : null}
-            {authView === "login" && loginMode === "admin" && adminSetupAvailable && (
+              <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthView("login"); }}>Back to admin sign in</button>
+            ) : adminSetupAvailable && (
               <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthView("admin-setup"); }}>
-                Create administrator account
+                Create the first admin
               </button>
             )}
             {adminSetupStatusError && <p className="field-note" role="status">{adminSetupStatusError}</p>}
-            {authView === "admin-setup" && <p className="field-note">Only one administrator account can be created. This option is available only on the local development server.</p>}
-            <p className="auth-note-text">Medicine availability and prices should be confirmed with the pharmacy.</p>
+            {authView === "admin-setup"
+              ? <p className="field-note">This local-only setup is available once. For production, create the first admin with the server bootstrap command.</p>
+              : <p className="field-note">The public catalogue does not require an account. Only the single pharmacy admin can sign in.</p>}
           </section>
         </main>
+      ) : !user ? (
+        <main className="public-storefront">
+          <StorefrontHero
+            pharmacy={pharmacies[0]}
+            onContact={() => setActiveTab("enquiry")}
+            onUpload={() => setActiveTab("prescription-upload")}
+          />
+          {activeTab === "enquiry" ? (
+            <section className="page content-width">
+              <PageHeading eyebrow="CONTACT THE PHARMACY" title="How can we help?" description="For medicine availability and price questions, contact the pharmacy directly." />
+              <form className="panel form-grid" onSubmit={(event) => runApi(event, "/api/enquiries", "POST", (form) => Object.fromEntries(form), "Enquiry submitted.")}>
+                <label className="field"><span>Pharmacy</span><select name="pharmacyId" value={enquiryPharmacyId} onChange={(event) => setEnquiryPharmacyId(event.target.value)} required><option value="">Choose pharmacy</option>{pharmacies.map((pharmacy) => <option key={pharmacy._id} value={pharmacy._id}>{pharmacy.name}</option>)}</select></label>
+                <Field label="Your name" name="name" maxLength="120" required />
+                <Field label="Email" name="email" type="email" required />
+                <label className="field full-field"><span>Message</span><textarea name="message" rows="5" minLength="5" maxLength="2000" required placeholder="Keep enquiries general—no symptoms or patient information." /></label>
+                <button className="button button-primary" type="submit" disabled={!pharmacies.length}>Send enquiry</button>
+              </form>
+              <button className="text-button" type="button" onClick={() => setActiveTab("catalog")}>Back to medicines</button>
+            </section>
+          ) : activeTab === "prescription-upload" ? (
+            <PublicPrescriptionUpload pharmacyReady={Boolean(pharmacies[0])} onSubmit={submit} onBack={() => setActiveTab("catalog")} />
+          ) : catalogueView}
+        </main>
       ) : activeTab === "catalog" ? (
-        <Catalog
-          catalog={visibleCatalog}
-          selectedMedicines={catalog.filter((medicine) => selectedMedicineIds.includes(medicine._id)).map((medicine) => ({
-            ...medicine,
-            quantity: selectedQuantities[medicine._id] || 1,
-          }))}
-          selectedMedicineIds={selectedMedicineIds}
-          onToggleMedicine={toggleMedicine}
-          onQuantity={updateMedicineQuantity}
-          search={search}
-          onSearch={setSearch}
-          category={category}
-          onCategory={setCategory}
-          pharmacies={pharmacies}
-          onContact={(pharmacyId) => {
-            setEnquiryPharmacyId(pharmacyId);
-            setActiveTab("enquiry");
-          }}
-        />
+        catalogueView
       ) : activeTab === "enquiry" ? (
         <section className="page content-width">
           <PageHeading eyebrow="CONTACT PHARMACIST" title="Contact a pharmacy" />
@@ -462,7 +462,7 @@ function App() {
         <section className="page content-width"><p>Choose a workspace section from the navigation.</p></section>
       )}
 
-      {user && <footer className="footer">
+      {(user || !adminMode) && <footer className="footer">
         <Brand footer />
         <p>Confirm medicine details with the pharmacy. This site does not process orders or payments.</p>
         <a href="#top" onClick={(event) => { event.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Back to top ↑</a>
@@ -482,6 +482,80 @@ function Brand({ footer = false, onClick }) {
       </span>
       <span>Pharma<span className="brand-light">Connect</span></span>
     </a>
+  );
+}
+
+function StorefrontHero({ pharmacy, onContact, onUpload }) {
+  const fullAddress = [...new Set([pharmacy?.address, pharmacy?.area, pharmacy?.city].filter(Boolean))].join(", ");
+  const mapsUrl = getGoogleMapsUrl(pharmacy?.mapsUrl, fullAddress);
+  return (
+    <section className="storefront-hero content-width">
+      <div className="storefront-copy">
+        <span className="eyebrow">YOUR LOCAL PHARMACY</span>
+        <h1>{pharmacy?.name || "PharmaConnect"}</h1>
+        <p>Browse available medicines, check prices and expiry dates, then prepare a selection estimate.</p>
+        <div className="storefront-actions">
+          <a className="button button-primary" href="#catalog">Browse medicines</a>
+          <button className="button button-outline" type="button" onClick={onUpload} disabled={!pharmacy}>Upload prescription</button>
+        </div>
+      </div>
+      <aside className="storefront-details">
+        <div className="storefront-details-heading"><span aria-hidden="true">+</span><div><strong>Pharmacy details</strong><small>Contact the shop to confirm current availability.</small></div></div>
+        {pharmacy ? (
+          <dl>
+            <dt>Licence number</dt><dd>{pharmacy.licenseNumber || "Not provided"}</dd>
+            <dt>Address</dt><dd>{fullAddress || "Address not provided"}</dd>
+            {pharmacy.phone && <><dt>Phone</dt><dd><a href={`tel:${pharmacy.phone.replace(/[^\d+]/g, "")}`}>{pharmacy.phone}</a></dd></>}
+          </dl>
+        ) : <p className="field-note">Pharmacy details are being set up. Please check back soon.</p>}
+        {mapsUrl && <a className="map-link" href={mapsUrl} target="_blank" rel="noreferrer">View location on Google Maps ↗</a>}
+        <button className="text-button" type="button" onClick={onContact} disabled={!pharmacy}>Contact pharmacy</button>
+      </aside>
+    </section>
+  );
+}
+
+function getGoogleMapsUrl(savedUrl, address) {
+  if (savedUrl) {
+    try {
+      const url = new URL(savedUrl);
+      if (url.protocol === "https:" && (
+        url.hostname === "maps.app.goo.gl" ||
+        url.hostname === "goo.gl" ||
+        url.hostname === "maps.google.com" ||
+        url.hostname === "google.com" ||
+        url.hostname.endsWith(".google.com")
+      )) return url.href;
+    } catch {
+      return address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
+    }
+  }
+  return address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
+}
+
+function PublicPrescriptionUpload({ onSubmit, onBack, pharmacyReady }) {
+  return (
+    <section className="page content-width">
+      <PageHeading eyebrow="PRIVATE PHARMACY ENQUIRY" title="Send a prescription photo" description="The pharmacy can contact you to discuss it. Sending a photo does not place an order or authorize dispensing." />
+      <div className="notice-panel"><strong>Privacy</strong><p>Your name, phone number, and image are sent to the pharmacy and visible only in its admin area. Upload only if you agree to share this health information.</p></div>
+      <form className="panel form-grid" encType="multipart/form-data" onSubmit={(event) => onSubmit(event, async (form) => {
+        const body = new FormData();
+        body.set("name", form.get("name"));
+        body.set("phone", form.get("phone"));
+        body.set("consent", form.get("consent") ? "true" : "");
+        body.set("file", form.get("file"));
+        await api("/api/prescriptions", { method: "POST", body });
+      }, "Prescription photo sent privately to the pharmacy.")}>
+        <Field label="Your name" name="name" minLength="2" maxLength="120" autoComplete="name" required />
+        <Field label="Phone number" name="phone" type="tel" maxLength="24" autoComplete="tel" required />
+        <label className="field full-field"><span>Prescription photo · JPEG or PNG · 5 MB maximum</span><input name="file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required /></label>
+        <label className="check-field full-field"><input name="consent" type="checkbox" value="true" required /><span>I agree to share this image and my contact details privately with the pharmacy for review.</span></label>
+        <div className="row-actions full-field">
+          <button className="button button-primary" type="submit" disabled={!pharmacyReady}>Send privately</button>
+          <button className="button button-outline" type="button" onClick={onBack}>Back to medicines</button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -816,11 +890,12 @@ function CustomerPrescriptions({ prescriptions, pharmacies, onSubmit }) {
 function PrescriptionReviews({ user, prescriptions, onSubmit, onDownload }) {
   return (
     <section className="page content-width">
-      <PageHeading eyebrow="PHASE 4 · REGISTERED PHARMACIST WORKFLOW" title="Prescription review queue" description="Review documents only within your assigned pharmacy. This application does not validate licences or grant dispensing authorization." />
-      <div className="notice-panel"><strong>Important</strong><p>A recorded review status is not clinical advice, a validated prescription, or permission to dispense.</p></div>
+      <PageHeading eyebrow="PRIVATE VISITOR UPLOADS" title="Prescription uploads" description="These images and contact details are private pharmacy records. Access them only for the stated purpose." />
+      <div className="notice-panel"><strong>Important</strong><p>A prescription image is not verified clinical advice, an order, or permission to dispense.</p></div>
       <div className="card-list">{prescriptions.map((item) => <article className="panel review-card" key={item._id}>
-        <div className="review-heading"><div><h2>{item.customer?.name || "Customer"}</h2><p>{item.customer?.email} · {item.pharmacy?.name}</p></div><span className="status-tag">{item.status}</span></div>
+        <div className="review-heading"><div><h2>{item.submitterName || item.customer?.name || "Account upload"}</h2><p>{item.submitterPhone || item.customer?.email || "No contact detail"} · {item.pharmacy?.name}</p></div><span className="status-tag">{item.status}</span></div>
         <p>Submitted {new Date(item.createdAt).toLocaleString()} · {item.document?.originalName}</p>
+        {["image/jpeg", "image/png"].includes(item.document?.contentType) && <img className="prescription-preview" src={`/api/operations/documents/${item.document._id}/preview`} alt={`Private prescription image submitted by ${item.submitterName || "visitor"}`} loading="lazy" />}
         <div className="row-actions"><button className="button button-outline" type="button" onClick={() => onDownload(item.document?._id)}>Download private document</button>
           {item.status === "pending" && user.role === "pharmacist" && ["approved", "rejected"].map((status) => <button className={status === "approved" ? "button button-primary" : "button button-outline"} key={status} type="button" onClick={() => onSubmit({ preventDefault() {} }, async () => api(`/api/operations/prescriptions/${item._id}`, { method: "PATCH", body: { status } }), `Request marked ${status}.`)}>{status === "approved" ? "Record approved" : "Reject"}</button>)}
         </div>
@@ -900,15 +975,25 @@ function Reports({ report, period, onPeriod }) {
 
 function PharmacyProfile({ pharmacies, onSubmit, onNavigate }) {
   const pharmacy = pharmacies[0];
+  const endpoint = pharmacy
+    ? `/api/operations/pharmacies/${pharmacy._id}/profile`
+    : "/api/operations/pharmacies";
   return (
     <section className="page content-width">
-      <PageHeading eyebrow="ONE-TIME SETUP" title="Shop setup" description="Enter your shop name once to start adding medicines." />
-      {!pharmacy ? <form className="panel form-grid shop-setup-form" onSubmit={(event) => onSubmit(event, async (form) => {
-        await api("/api/operations/pharmacies", { method: "POST", body: { name: form.get("name") } });
-      }, "Shop setup complete.")}>
-        <Field label="Shop name" name="name" minLength="2" maxLength="150" required />
-        <button className="button button-primary" type="submit">Save shop</button>
-      </form> : <div className="panel pharmacy-setup-prompt"><div><h2 className="form-title">{pharmacy.name}</h2><p>Your shop is ready. Add a medicine to make it available in the customer catalogue.</p></div><button className="button button-primary" type="button" onClick={() => onNavigate("inventory")}>Open medicine inventory</button></div>}
+      <PageHeading eyebrow="PUBLIC PHARMACY DETAILS" title="Pharmacy profile" description="These details are shown on the public medicine catalogue. Keep them accurate and up to date." />
+      <form className="panel form-grid" onSubmit={(event) => onSubmit(event, endpoint, pharmacy ? "PATCH" : "POST", (form) => Object.fromEntries(form), "Pharmacy details saved.")}>
+        <h2 className="form-title full-field">{pharmacy ? "Update shop details" : "Set up your one shop"}</h2>
+        <Field label="Shop name" name="name" defaultValue={pharmacy?.name || ""} minLength="2" maxLength="150" required />
+        <Field label="Pharmacy licence number" name="licenseNumber" defaultValue={pharmacy?.licenseNumber || ""} maxLength="100" required />
+        <Field label="Full address" name="address" defaultValue={pharmacy?.address || ""} maxLength="500" required />
+        <Field label="City" name="city" defaultValue={pharmacy?.city || ""} maxLength="120" />
+        <Field label="Area" name="area" defaultValue={pharmacy?.area || ""} maxLength="120" />
+        <Field label="Phone" name="phone" type="tel" defaultValue={pharmacy?.phone || ""} maxLength="24" />
+        <Field label="Email" name="email" type="email" defaultValue={pharmacy?.email || ""} maxLength="254" />
+        <Field label="Google Maps link (optional)" name="mapsUrl" type="url" defaultValue={pharmacy?.mapsUrl || ""} maxLength="1000" placeholder="https://maps.google.com/..." />
+        <button className="button button-primary full-field" type="submit">Save pharmacy profile</button>
+      </form>
+      {pharmacy && <div className="panel pharmacy-setup-prompt"><div><h2 className="form-title">{pharmacy.name}</h2><p>One pharmacy profile is available for this admin account.</p></div><button className="button button-outline" type="button" onClick={() => onNavigate("inventory")}>Manage medicines</button></div>}
     </section>
   );
 }

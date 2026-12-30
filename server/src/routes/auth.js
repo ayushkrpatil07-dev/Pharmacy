@@ -72,35 +72,6 @@ router.post("/admin-setup", adminSetupLimiter, async (request, response, next) =
   }
 });
 
-router.post("/register", loginLimiter, async (request, response, next) => {
-  try {
-    const { name, email, password } = request.body || {};
-    if (
-      typeof name !== "string" || name.trim().length < 2 || name.trim().length > 120 ||
-      typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-      typeof password !== "string" || password.length < 12 || password.length > 128
-    ) {
-      return response.status(400).json({ error: "Enter a name, valid email, and password with at least 12 characters." });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    if (await User.exists({ email: normalizedEmail })) {
-      return response.status(409).json({ error: "An account with that email already exists." });
-    }
-
-    const user = await User.create({
-      name: name.trim(),
-      email: normalizedEmail,
-      passwordHash: await bcrypt.hash(password, 12),
-      role: "customer",
-    });
-    response.cookie("session", createToken(user), sessionCookie);
-    response.status(201).json({ user: publicUser(user) });
-  } catch (error) {
-    next(error);
-  }
-});
-
 router.post("/login", loginLimiter, async (request, response, next) => {
   try {
     const { email, password } = request.body || {};
@@ -109,7 +80,9 @@ router.post("/login", loginLimiter, async (request, response, next) => {
     }
     const user = await User.findOne({ email: email.trim().toLowerCase(), isActive: true }).select("+passwordHash");
     const passwordMatches = user && await bcrypt.compare(password, user.passwordHash);
-    if (!passwordMatches) return response.status(401).json({ error: "Email or password is incorrect." });
+    if (!passwordMatches || user.role !== "admin") {
+      return response.status(401).json({ error: "Email or password is incorrect." });
+    }
 
     response.cookie("session", createToken(user), sessionCookie);
     response.json({ user: publicUser(user) });

@@ -6,7 +6,7 @@ const privateDocumentSchema = new mongoose.Schema(
     originalName: { type: String, required: true, maxlength: 255 },
     contentType: { type: String, required: true },
     purpose: { type: String, enum: ["prescription", "pharmacy_license"], required: true, index: true },
-    uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     pharmacy: { type: mongoose.Schema.Types.ObjectId, ref: "Pharmacy", required: true, index: true },
   },
   { timestamps: true },

@@ -3,15 +3,18 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import multer from "multer";
 import Batch from "./models/Batch.js";
 import Enquiry from "./models/Enquiry.js";
 import Medicine from "./models/Medicine.js";
 import Pharmacy from "./models/Pharmacy.js";
+import Prescription from "./models/Prescription.js";
+import PrivateDocument from "./models/PrivateDocument.js";
 import Sale from "./models/Sale.js";
-import { allowRoles, requireAuth } from "./middleware/auth.js";
 import authRoutes from "./routes/auth.js";
 import operationsRoutes from "./routes/operations.js";
 import { recordAudit } from "./services/audit.js";
+import { deletePrivateFile, isAllowedFile, savePrivateFile } from "./services/privateFiles.js";
 import { readProductImage } from "./services/productImages.js";
 
 const app = express();
@@ -26,6 +29,20 @@ const searchLimiter = rateLimit({
   limit: 120,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+});
+const publicPrescriptionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+});
+const publicPrescriptionUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_request, file, callback) => {
+    if (!["image/jpeg", "image/png"].includes(file.mimetype)) return callback(null, false);
+    callback(null, true);
+  },
 });
 
 app.use(helmet({ contentSecurityPolicy: process.env.NODE_ENV === "production" }));
@@ -43,30 +60,28 @@ app.get("/api/health", (_request, response) => {
   });
 });
 
-app.get("/api/pharmacies", requireAuth, async (request, response, next) => {
+app.get("/api/pharmacies", async (_request, response, next) => {
   try {
-    const filter = { isActive: true };
-    if (typeof request.query.city === "string" && request.query.city.trim()) {
-      filter.city = new RegExp(`^${escapeRegex(request.query.city.trim())}$`, "i");
-    }
-    const data = await Pharmacy.find(filter)
-      .select("name city area about address phone email pharmacistName licenseNumber")
-      .sort({ name: 1 })
+    const pharmacy = await Pharmacy.findOne({ isActive: true })
+      .select("name city area about address mapsUrl phone email pharmacistName licenseNumber")
+      .sort({ createdAt: 1 })
       .lean();
+    const data = pharmacy ? [pharmacy] : [];
     response.json({ data });
   } catch (error) {
     next(error);
   }
 });
 
-app.get("/api/medicines/:id/image", requireAuth, async (request, response, next) => {
+app.get("/api/medicines/:id/image", async (request, response, next) => {
   try {
     if (!/^[\da-f]{24}$/i.test(request.params.id)) return response.status(400).json({ error: "Invalid medicine id." });
     const filter = { _id: request.params.id, isActive: true };
-    if (request.user.role === "customer") filter.isDraft = { $ne: true };
+    if (request.user?.role === "customer") filter.isDraft = { $ne: true };
     const medicine = await Medicine.findOne(filter).select("pharmacy").select("+imageStorageKey").lean();
     if (!medicine?.imageStorageKey) return response.status(404).json({ error: "Medicine image not found." });
     if (
+      request.user &&
       !["admin", "customer"].includes(request.user.role) &&
       request.user.pharmacy?.toString() !== medicine.pharmacy.toString()
     ) return response.status(403).json({ error: "You cannot access this pharmacy's medicine image." });
@@ -83,14 +98,15 @@ app.get("/api/medicines/:id/image", requireAuth, async (request, response, next)
   }
 });
 
-app.post("/api/medicine-searches", requireAuth, allowRoles("customer"), searchLimiter, async (request, response, next) => {
+app.post("/api/medicine-searches", searchLimiter, async (request, response, next) => {
   try {
     const query = typeof request.body?.query === "string" ? request.body.query.trim() : "";
     if (query.length < 2 || query.length > 100) {
       return response.status(400).json({ error: "Search text must be between 2 and 100 characters." });
     }
     const safeQuery = escapeRegex(query);
-    const activePharmacies = await Pharmacy.distinct("_id", { isActive: true });
+    const pharmacy = await Pharmacy.findOne({ isActive: true }).sort({ createdAt: 1 }).select("_id").lean();
+    const activePharmacies = pharmacy ? [pharmacy._id] : [];
     const matches = await Medicine.find({
       isActive: true,
       isDraft: { $ne: true },
@@ -113,7 +129,7 @@ app.post("/api/medicine-searches", requireAuth, allowRoles("customer"), searchLi
   }
 });
 
-app.post("/api/enquiries", requireAuth, allowRoles("customer"), enquiryLimiter, async (request, response, next) => {
+app.post("/api/enquiries", enquiryLimiter, async (request, response, next) => {
   try {
     const { pharmacyId, name, email, message } = request.body || {};
     if (
@@ -138,17 +154,73 @@ app.post("/api/enquiries", requireAuth, allowRoles("customer"), enquiryLimiter, 
   }
 });
 
-app.get("/api/medicines", requireAuth, async (request, response, next) => {
+app.post("/api/prescriptions", publicPrescriptionLimiter, publicPrescriptionUpload.single("file"), async (request, response, next) => {
   try {
-    const activePharmacies = await Pharmacy.distinct("_id", { isActive: true });
-    const filter = { isActive: true, isDraft: { $ne: true }, pharmacy: { $in: activePharmacies } };
+    const { name, phone, consent } = request.body || {};
+    const normalizedPhone = typeof phone === "string" ? phone.replace(/[^\d+]/g, "") : "";
+    if (
+      typeof name !== "string" || name.trim().length < 2 || name.trim().length > 120 ||
+      !/^\+?\d{10,15}$/.test(normalizedPhone) ||
+      consent !== "true" ||
+      !request.file ||
+      !isAllowedFile(request.file.buffer, request.file.mimetype)
+    ) return response.status(400).json({ error: "Provide your name, a valid phone number, consent, and a JPEG or PNG prescription image (5 MB maximum)." });
+
+    const pharmacy = await Pharmacy.findOne({ isActive: true }).sort({ createdAt: 1 }).select("_id").lean();
+    if (!pharmacy) return response.status(409).json({ error: "The pharmacy profile is not ready to receive prescription images." });
+
+    const storageKey = await savePrivateFile(request.file.buffer);
+    let document;
+    let prescription;
+    try {
+      document = await PrivateDocument.create({
+        storageKey,
+        originalName: request.file.mimetype === "image/png" ? "prescription.png" : "prescription.jpg",
+        contentType: request.file.mimetype,
+        purpose: "prescription",
+        pharmacy: pharmacy._id,
+      });
+      prescription = await Prescription.create({
+        pharmacy: pharmacy._id,
+        document: document.id,
+        submitterName: name.trim(),
+        submitterPhone: normalizedPhone,
+        consentAt: new Date(),
+      });
+    } catch (error) {
+      if (document) await PrivateDocument.deleteOne({ _id: document.id });
+      await deletePrivateFile(storageKey);
+      throw error;
+    }
+
+    await recordAudit({
+      pharmacy: pharmacy._id,
+      action: "prescription.submitted",
+      entity: "Prescription",
+      entityId: prescription.id,
+      details: { source: "public_form" },
+    });
+    response.status(201).json({ data: { id: prescription.id, message: "Prescription image sent privately to the pharmacy. This is not an order or dispensing approval." } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/medicines", async (request, response, next) => {
+  try {
+    if (typeof request.query.pharmacyId === "string" &&
+        request.query.pharmacyId.trim() &&
+        !/^[\da-f]{24}$/i.test(request.query.pharmacyId.trim())) {
+      return response.status(400).json({ error: "pharmacyId must be a valid identifier." });
+    }
+    const pharmacy = await Pharmacy.findOne({ isActive: true }).sort({ createdAt: 1 }).select("_id").lean();
+    if (!pharmacy) return response.json({ data: [] });
+    const filter = { isActive: true, isDraft: { $ne: true }, pharmacy: pharmacy._id };
     if (typeof request.query.category === "string" && request.query.category.trim()) {
       filter.category = request.query.category.trim();
     }
     if (typeof request.query.pharmacyId === "string" && request.query.pharmacyId.trim()) {
-      if (!/^[\da-f]{24}$/i.test(request.query.pharmacyId.trim())) {
-        return response.status(400).json({ error: "pharmacyId must be a valid identifier." });
-      }
+      if (request.query.pharmacyId.trim() !== pharmacy._id.toString()) return response.json({ data: [] });
       filter.pharmacy = request.query.pharmacyId.trim();
     }
 

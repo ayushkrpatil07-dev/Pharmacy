@@ -1,16 +1,17 @@
 # PharmaConnect
 
-A React, Express, and MongoDB application for a pharmacy's medicine catalogue. Access requires an account; the application supports one administrator and multiple customer accounts. The interface uses light-blue/off-white surfaces with black text.
+A public React storefront for one pharmacy, with an Express and MongoDB backend and a private admin workspace. Customers can browse medicines without an account; only the pharmacy administrator signs in.
 
 > **Safety and compliance notice:** This project does not establish pharmacy, pharmacist, prescription, data-protection, tax, or other regulatory compliance. It does not process customer orders or online payments, and a prescription review status does not authorize dispensing. Verify all real pharmacy, medicine, licence, price, stock, and expiry information before entering it. Complete security, privacy, and regulatory reviews before any real-world use.
 
 ## Simplified user flow
 
-1. **Admin:** set the shop name once if needed, then add or edit medicines using name, company, price, quantity, expiry date, and an optional image. Stock quantity and expiry are entered on the same form.
-2. **Customer:** search the sign-in-gated catalogue, review company/price/stock/expiry, choose quantities, contact a pharmacy, and generate a total-price PDF.
-3. **Navigation:** the admin sees only Medicines; customers see Medicine catalogue and Contact a pharmacy. Batch receipt/tracking and the other advanced operations are intentionally omitted from the simple interface.
+1. **Public storefront:** visitors can search medicines and see pharmacy name, licence number, address, Google Maps location, prices, stock, and expiry information. No customer account is required.
+2. **Medicine estimate:** visitors can select medicines and quantities, then use the browser print dialog's “Save as PDF” option. This is only an estimate; the site does not accept orders or payments.
+3. **Contact and prescription photo:** visitors can send a general enquiry or, with explicit consent, submit a JPEG/PNG prescription image and contact details. Prescription uploads are private and visible to the administrator only.
+4. **Admin:** the single administrator signs in, maintains the one pharmacy profile, adds medicines with name, company, price, quantity, expiry date, and an optional image, and reviews enquiries and prescription uploads.
 
-The backend retains other protected operational routes, but they are not part of this simplified UI. Pharmacy, medicine, licence, stock, and expiry details must be accurate and independently verified.
+The simplified admin sidebar exposes only the essential pharmacy workflow. Other operational routes remain protected and are not part of the public interface. Pharmacy, medicine, licence, stock, and expiry details must be accurate and independently verified.
 
 ## Requirements
 
@@ -28,7 +29,7 @@ npm run seed
 npm start
 ```
 
-By default, the seed command and API use `mongodb://127.0.0.1:27017/pharmacy_marketplace`. The seed command does not create catalog entries; it archives the known fictional pharmacy, medicine, and supplier records from earlier versions while preserving their history. The app is at `http://localhost:5173`; the API is at `http://localhost:4000`. `npm run dev` is an alias for `npm start`.
+By default, the seed command and API use `mongodb://127.0.0.1:27017/pharmacy_marketplace`. The seed command does not create catalog entries; it archives the known fictional pharmacy, medicine, and supplier records from earlier versions while preserving their history. On macOS, `npm start` opens the frontend in Google Chrome. Use the `Local` URL printed by Vite if port 5173 is already occupied. Stop any earlier dev-server instance with Ctrl+C before starting another to avoid an `EADDRINUSE` error on port 4000. The API is at `http://localhost:4000`; `npm run dev` is an alias for `npm start`.
 
 To run only the frontend from `client/`, use `npm start` there and run the API separately from the repository root with `npm run dev --workspace server`.
 
@@ -36,7 +37,7 @@ The local API uses a development-only JWT signing secret if `JWT_SECRET` is abse
 
 ## Create the first administrator
 
-Customer registration cannot choose a privileged role. The single administrator can be created with the local bootstrap command below, or once from the login-screen setup flow while using the local development server. A unique database index and server checks prevent a second admin account.
+The single administrator can be created with the local bootstrap command below, or once from the setup flow while using the local development server. A unique database index and server checks prevent a second admin account. Public customer registration is not available.
 
 ```sh
 export ADMIN_NAME="Pharmacy Administrator"
@@ -49,20 +50,20 @@ npm run bootstrap:admin
 unset ADMIN_PASSWORD ADMIN_NAME ADMIN_EMAIL
 ```
 
-Use a unique strong password of at least 12 characters. `admin@example.test` is only an example login email; choose the address you intend to use. Enter the password only in your local shell. After signing in, the administrator can complete the one-field shop setup if needed. Customers can register their own accounts. Never put real credentials in source control or chat.
+Use a unique strong password of at least 12 characters. `admin@example.test` is only an example login email; choose the address you intend to use. Enter the password only in your local shell. After signing in, complete the pharmacy profile before adding medicines. Never put real credentials in source control or chat.
 
-For local development, select **Admin Login**, then **Create administrator account**. Enter the first admin's name, email, and password. The form works only from a local development server, disappears after one admin exists, and the API rejects later attempts. Do not expose the development server to the internet. In production, create the first admin with the server-side bootstrap command above; public first-admin sign-up is disabled.
+For local development, select **Admin**, then **Create the first admin**. Enter the first admin's name, email, and password. The form works only from a local development server, disappears after one admin exists, and the API rejects later attempts. Do not expose the development server to the internet. In production, create the first admin with the server-side bootstrap command above; public first-admin sign-up is disabled.
 
-In the admin workspace, add medicines with a name, company, price, quantity, expiry date, and optional image. Quantity and expiry are stored directly with the medicine; there is no batch-entry screen. Medicine details remain optional; records missing a name or price are hidden drafts until both are supplied. Images (JPEG, PNG, or WebP, up to 3 MB) are stored in the ignored local `server/product-images/` directory and served only to signed-in users. Set `PRODUCT_IMAGE_DIR` and `PRIVATE_UPLOAD_DIR` to persistent storage locations before production use.
+In the admin workspace, save the pharmacy's name, licence number, full address, and optional contact/Google Maps details. Add medicines with a name, company, price, quantity, expiry date, and optional image. Quantity and expiry are stored directly with the medicine; there is no batch-entry screen. Records missing a name or price are hidden drafts until both are supplied. Public product images (JPEG, PNG, or WebP, up to 3 MB) are stored in the ignored local `server/product-images/` directory. Prescription photos (JPEG/PNG, up to 5 MB) are stored separately under `server/private-uploads/` and are only served to the authenticated admin. Set `PRODUCT_IMAGE_DIR` and `PRIVATE_UPLOAD_DIR` to persistent storage locations before production use.
 
 ## Key API routes
 
-- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
+- `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
 - `POST /api/auth/staff`, `GET /api/auth/users`, `PATCH /api/auth/users/:id` — admin-only account management
-- `GET /api/pharmacies`, `GET /api/medicines`, `GET /api/medicines/:id/image`, `POST /api/enquiries`
+- `GET /api/pharmacies`, `GET /api/medicines`, `GET /api/medicines/:id/image`, `POST /api/enquiries`, `POST /api/prescriptions`
 - `GET /api/operations/pharmacies`, `POST /api/operations/pharmacies` — admin pharmacy directory and profile creation
 - `POST /api/medicine-searches` — records per-medicine search counts for customer searches
-- Catalogue, pharmacy-directory, and enquiry access requires a signed-in customer or staff session as appropriate. Public auth endpoints include login, customer registration, local-development-only first-admin setup, logout, session status, and health checks.
+- Catalogue, pharmacy-directory, medicine-image, and enquiry endpoints are public. Prescription-photo submissions require a name, phone number, consent, and JPEG/PNG image; uploaded health information is private and accessible only in the authenticated admin workspace. Public auth endpoints include admin login, local-development-only first-admin setup, logout, session status, and health checks. Customer registration and sign-in are not supported.
 - Customers can choose item quantities and use the browser print dialog's “Save as PDF” option to create a summary with quantities, unit prices, and a calculated total. This is a catalogue estimate, not an order or invoice.
 - `/api/operations/dashboard`, `/inventory`, `/batches`, `/suppliers`, `/purchases`
 - `/api/operations/enquiries`, `/prescriptions`, `/sales`, `/returns`, `/reports`, `/audit`
@@ -127,7 +128,7 @@ The frontend calls `/api` on the same origin. The root `vercel.json` proxies tho
 2. Push that change to GitHub.
 3. Import the same GitHub repository into Vercel. Use the repository root (`.`) as **Root Directory**. The checked-in `vercel.json` sets the install command, build command, output directory, and `/api` rewrite.
 4. Deploy and note the production Vercel origin. If it differs from the value configured in Render's `CLIENT_ORIGIN`, update that variable and redeploy the Render service.
-5. Open the Vercel site, register a customer account, and verify login, catalogue loading, medicine images, and sign-out. Confirm the Render `/api/health` response still reports a connected database.
+5. Open the Vercel site and verify public catalogue loading, medicine images, pharmacy details, and the Google Maps link. Sign in to the admin workspace and verify profile editing and private prescription previews. Confirm the Render `/api/health` response still reports a connected database.
 
 ### 4. Create the first production admin
 

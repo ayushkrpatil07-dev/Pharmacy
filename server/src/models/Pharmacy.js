@@ -8,6 +8,7 @@ const pharmacySchema = new mongoose.Schema(
     area: { type: String, trim: true, default: "" },
     about: { type: String, trim: true, maxlength: 1500, default: "" },
     address: { type: String, trim: true, maxlength: 500, default: "" },
+    mapsUrl: { type: String, trim: true, maxlength: 1000, default: "" },
     phone: { type: String, trim: true, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     pharmacistName: { type: String, trim: true, default: "" },

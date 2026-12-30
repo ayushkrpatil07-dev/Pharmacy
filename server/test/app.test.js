@@ -17,32 +17,32 @@ test("health endpoint reports API status and MongoDB connection state", async ()
   assert.ok(["connected", "disconnected"].includes(response.body.database));
 });
 
-test("medicine catalogue requires an authenticated session", async () => {
+test("public medicine catalogue validates optional pharmacy filters without sign-in", async () => {
   const response = await request(app).get("/api/medicines?pharmacyId=not-an-id");
 
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 400);
 });
 
-test("medicine search analytics require an authenticated customer", async () => {
-  const response = await request(app).post("/api/medicine-searches").send({ query: "para" });
-
-  assert.equal(response.status, 401);
-});
-
-test("pharmacy directory requires an authenticated session", async () => {
-  const response = await request(app).get("/api/pharmacies");
-
-  assert.equal(response.status, 401);
-});
-
-test("customer registration requires a valid name, email, and long password", async () => {
-  const response = await request(app).post("/api/auth/register").send({
-    name: "A",
-    email: "not-an-email",
-    password: "short",
-  });
+test("public search analytics reject too-short queries without sign-in", async () => {
+  const response = await request(app).post("/api/medicine-searches").send({ query: "x" });
 
   assert.equal(response.status, 400);
+});
+
+test("public medicine image route validates ids without sign-in", async () => {
+  const response = await request(app).get("/api/medicines/not-an-id/image");
+
+  assert.equal(response.status, 400);
+});
+
+test("customer registration endpoint is removed", async () => {
+  const response = await request(app).post("/api/auth/register").send({
+    name: "Demo",
+    email: "customer@example.test",
+    password: "a-secure-password-123",
+  });
+
+  assert.equal(response.status, 404);
 });
 
 test("staff operations require an authenticated session", async () => {
@@ -58,14 +58,20 @@ test("session endpoint reports an anonymous session without returning an authori
   assert.equal(response.body.user, null);
 });
 
-test("enquiries require a signed-in customer", async () => {
+test("public enquiries validate their required fields without sign-in", async () => {
   const response = await request(app).post("/api/enquiries").send({
     name: "Demo",
     email: "invalid",
     message: "Hello",
   });
 
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 400);
+});
+
+test("public prescription submission requires contact details, consent, and an image", async () => {
+  const response = await request(app).post("/api/prescriptions").send({});
+
+  assert.equal(response.status, 400);
 });
 
 test("admin user management requires an authenticated session", async () => {

@@ -121,21 +121,33 @@ router.get("/dashboard", allowRoles(...staffRoles), wrap(async (request, respons
 
 router.get("/pharmacies", allowRoles("admin"), wrap(async (_request, response) => {
   const data = await Pharmacy.find({ isActive: true })
-    .select("name city area address pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address mapsUrl pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
-    .sort({ name: 1 })
+    .sort({ createdAt: 1 })
+    .limit(1)
     .lean();
   response.json({ data });
 }));
 
 router.post("/pharmacies", allowRoles("admin"), wrap(async (request, response) => {
-  const { name } = request.body || {};
+  const profile = request.body || {};
+  const { name } = profile;
   if (typeof name !== "string" || name.trim().length < 2 || name.length > 150) {
     return response.status(400).json({ error: "Enter a shop name with at least two characters." });
   }
+  if (typeof profile.licenseNumber !== "string" || !profile.licenseNumber.trim() ||
+      typeof profile.address !== "string" || !profile.address.trim()) {
+    return response.status(400).json({ error: "Enter the pharmacy licence number and full address." });
+  }
+  if (await Pharmacy.exists({ isActive: true })) {
+    return response.status(409).json({ error: "This account can manage one active pharmacy only." });
+  }
+  const profileError = validatePharmacyProfile(profile);
+  if (profileError) return response.status(400).json({ error: profileError });
   const pharmacy = await Pharmacy.create({
-    slug: `shop-${randomUUID().replaceAll("-", "")}`,
+    slug: "pharmaconnect-main-shop",
     name: name.trim(),
+    ...pickPharmacyProfile(profile),
   });
   await recordAudit({ actor: request.user.id, pharmacy: pharmacy.id, action: "pharmacy.created", entity: "Pharmacy", entityId: pharmacy.id });
   response.status(201).json({ data: pharmacy });
@@ -146,7 +158,7 @@ router.get("/my-pharmacy", allowRoles(...staffRoles), wrap(async (request, respo
   if (!scope) return;
   const filter = scope === "all" ? { isActive: true } : { _id: scope, isActive: true };
   const data = await Pharmacy.find(filter)
-    .select("name city area address pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address mapsUrl pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
     .sort({ name: 1 })
     .lean();
@@ -158,13 +170,11 @@ router.patch("/pharmacies/:id/profile", allowRoles("admin", "manager"), wrap(asy
   const pharmacy = await Pharmacy.findById(request.params.id);
   if (!pharmacy) return response.status(404).json({ error: "Pharmacy not found." });
   if (!canAccessPharmacy(request, pharmacy.id)) return response.status(403).json({ error: "You cannot manage this pharmacy." });
-  const fields = ["about", "address", "phone", "email", "pharmacistName", "licenseNumber"];
-  for (const field of fields) {
+  const profileError = validatePharmacyProfile(request.body || {});
+  if (profileError) return response.status(400).json({ error: profileError });
+  for (const [field, value] of Object.entries(pickPharmacyProfile(request.body || {}))) {
     if (request.body?.[field] !== undefined) {
-      if (typeof request.body[field] !== "string" || request.body[field].length > 1500) {
-        return response.status(400).json({ error: `Invalid ${field}.` });
-      }
-      pharmacy[field] = request.body[field].trim();
+      pharmacy[field] = value;
     }
   }
   await pharmacy.save();
@@ -520,7 +530,7 @@ router.get("/documents/:id", allowRoles(...staffRoles, "customer"), wrap(async (
   if (!mongoose.isValidObjectId(request.params.id)) return response.status(400).json({ error: "Invalid document id." });
   const document = await PrivateDocument.findById(request.params.id).lean();
   if (!document) return response.status(404).json({ error: "Document not found." });
-  const ownsPrescription = document.purpose === "prescription" && document.uploadedBy.toString() === request.user.id;
+  const ownsPrescription = document.purpose === "prescription" && document.uploadedBy?.toString() === request.user.id;
   const prescriptionStaff = document.purpose === "prescription" && ["admin", "manager", "pharmacist"].includes(request.user.role);
   const licenseStaff = document.purpose === "pharmacy_license" && ["admin", "manager"].includes(request.user.role);
   const canAccessDocument = ownsPrescription ||
@@ -530,6 +540,23 @@ router.get("/documents/:id", allowRoles(...staffRoles, "customer"), wrap(async (
   }
   const buffer = await readPrivateFile(document.storageKey);
   response.set({ "Content-Type": document.contentType, "Content-Disposition": `attachment; filename="${safeFilename(document.originalName)}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" });
+  response.send(buffer);
+}));
+
+router.get("/documents/:id/preview", allowRoles("admin"), wrap(async (request, response) => {
+  if (!mongoose.isValidObjectId(request.params.id)) return response.status(400).json({ error: "Invalid document id." });
+  const document = await PrivateDocument.findById(request.params.id).lean();
+  if (!document || document.purpose !== "prescription") return response.status(404).json({ error: "Prescription image not found." });
+  if (!canAccessPharmacy(request, document.pharmacy)) return response.status(403).json({ error: "You cannot access this prescription image." });
+  if (!["image/jpeg", "image/png"].includes(document.contentType)) return response.status(415).json({ error: "This document cannot be previewed as an image." });
+  const buffer = await readPrivateFile(document.storageKey);
+  response.set({
+    "Content-Type": document.contentType,
+    "Content-Length": buffer.length,
+    "Content-Disposition": "inline",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store",
+  });
   response.send(buffer);
 }));
 
@@ -759,6 +786,55 @@ function requirePharmacy(request, response, requestedId) {
 function canAccessPharmacy(request, pharmacyId) {
   return request.user.role === "admin" ||
     Boolean(request.user.pharmacy && request.user.pharmacy.toString() === pharmacyId.toString());
+}
+
+const pharmacyProfileMaxLengths = {
+  name: 150,
+  city: 120,
+  area: 120,
+  address: 500,
+  mapsUrl: 1000,
+  phone: 24,
+  email: 254,
+  pharmacistName: 120,
+  licenseNumber: 100,
+  about: 1500,
+};
+
+function validatePharmacyProfile(input) {
+  for (const [field, maxLength] of Object.entries(pharmacyProfileMaxLengths)) {
+    if (input[field] !== undefined &&
+      (typeof input[field] !== "string" || input[field].trim().length > maxLength)) {
+      return `Invalid ${field}.`;
+    }
+  }
+  if (input.name !== undefined && input.name.trim().length < 2) return "Shop name must have at least two characters.";
+  if (input.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) return "Enter a valid pharmacy email.";
+  if (input.mapsUrl?.trim() && !isGoogleMapsUrl(input.mapsUrl.trim())) return "Use a valid HTTPS Google Maps link.";
+  return "";
+}
+
+function pickPharmacyProfile(input) {
+  return Object.fromEntries(
+    Object.keys(pharmacyProfileMaxLengths)
+      .filter((field) => typeof input[field] === "string")
+      .map((field) => [field, input[field].trim()]),
+  );
+}
+
+function isGoogleMapsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (
+      url.hostname === "maps.app.goo.gl" ||
+      url.hostname === "goo.gl" ||
+      url.hostname === "maps.google.com" ||
+      url.hostname === "google.com" ||
+      url.hostname.endsWith(".google.com")
+    );
+  } catch {
+    return false;
+  }
 }
 
 async function activePharmacyFilter(scope) {

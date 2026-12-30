@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "vite --host 127.0.0.1",
-    "dev": "vite --host 127.0.0.1",
+    "start": "BROWSER='Google Chrome' vite --host 127.0.0.1 --open",
+    "dev": "BROWSER='Google Chrome' vite --host 127.0.0.1 --open",
     "build": "vite build"
   },
   "dependencies": {
