@@ -6,9 +6,9 @@ export const PublicHospitals = ({ hospitals, onBack }) => {
       <FacilitySectionNav label="Hospital page sections" onBack={onBack} items={[
         ["#hospital-list", "Hospitals"],
         ["#doctor-details", "Doctors"],
-        ["#diagnostic-services", "Services"],
-        ["#room-charges", "Rooms"],
-        ["#hospital-list", "Contact"],
+        ["#diagnostic-services", "Tests & services"],
+        ["#room-charges", "Room charges"],
+        ["#hospital-contact", "Contact"],
       ]} />
       <section className="page content-width facility-directory hospital-directory" id="hospital-list">
         <PageHeading eyebrow="HOSPITAL DIRECTORY" title="Hospitals near you" description="Review the information provided by each facility and contact them directly to confirm services and current fees." />
@@ -25,11 +25,7 @@ export const PublicHospitals = ({ hospitals, onBack }) => {
 export const PublicLabs = ({ labs, onBack }) => {
   return (
     <>
-      <FacilitySectionNav label="Laboratory page sections" onBack={onBack} items={[
-        ["#lab-list", "Laboratories"],
-        ["#lab-tests", "Tests"],
-        ["#lab-list", "Prices & results"],
-      ]} />
+      <FacilitySectionNav label="Laboratory page sections" onBack={onBack} items={[]} />
       <section className="page content-width facility-directory lab-directory" id="lab-list">
         <PageHeading eyebrow="LAB DIRECTORY" title="Tests and prices" description="Test fees and result times are listed by each laboratory. Contact the lab to confirm current pricing and preparation requirements." />
         <div className="lab-profile-list">
@@ -128,46 +124,50 @@ const HospitalProfile = ({ hospital, showSectionNavigation }) => {
     ].filter(([, fee]) => fee !== null && fee !== undefined && fee !== "");
   return (
     <article className="hospital-profile">
-      <header className="hospital-profile-heading">
+      <header className="hospital-profile-heading" id={showSectionNavigation ? "hospital-contact" : undefined}>
         <div className="hospital-profile-mark" aria-hidden="true">✚</div>
-        <div>
-          <div className="provider-title-row"><h2>{hospital.name}</h2>{hospital.isSample}</div>
-          <p>{formatFacilityAddress(hospital.address, hospital.city)}</p>
-          {hospital.phone && <div className="provider-links"><a href={`tel:${hospital.phone.replace(/[^\d+]/g, "")}`}>Call {hospital.phone}</a></div>}
-        </div>
-      </header>
-      <div className="hospital-highlights">
-        {[
-          ["Doctor profile", hospital.doctorName ? "Available" : "Not listed"],
-          ["Diagnostic services", `${hospital.diagnostics?.length || 0} listed`],
-          ["Room options", `${roomOptions.length} listed`],
-        ].map(([label, value]) => <div className="hospital-highlight" key={label}><span>{label}</span><strong>{value}</strong></div>)}
-      </div>
-      <div className="hospital-details-grid">
-        <section className="doctor-profile panel" id={showSectionNavigation ? "doctor-details" : undefined}>
-          <div className="doctor-avatar" aria-hidden="true">{hospital.doctorName ? hospital.doctorName.split(/\s+/).filter(Boolean).at(-1)?.[0] : "✚"}</div>
-          <div className="doctor-profile-copy">
-            <span className="section-kicker">PRIMARY DOCTOR</span>
-            <h3>{hospital.doctorName || "Doctor details not provided"}</h3>
-            <p>{hospital.doctorDegree || "Specialization not listed"}</p>
-            <small>{hospital.doctorEducation || "Education not listed"}</small>
-            <div className="consultation-fees">
-              <FeeList rows={[
-                ["First visit", hospital.firstVisitFee],
-                ["Return within 30 days", hospital.followUpFee],
-              ]} />
+        <div className="hospital-contact-copy">
+          <div className="provider-title-row"><h2>{hospital.name}</h2></div>
+          <div className="hospital-contact-grid">
+            <div className="hospital-contact-item">
+              <span>HOSPITAL ADDRESS</span>
+              <p>{formatFacilityAddress(hospital.address, hospital.city)}</p>
+            </div>
+            <div className="hospital-contact-item">
+              <span>CONTACT NUMBER</span>
+              {hospital.phone
+                ? <a href={`tel:${hospital.phone.replace(/[^\d+]/g, "")}`}>{hospital.phone}</a>
+                : <p>Not provided</p>}
             </div>
           </div>
-        </section>
-        <section className="panel diagnostic-panel" id={showSectionNavigation ? "diagnostic-services" : undefined}>
-          <div className="section-title-row"><div><span className="section-kicker">CARE & DIAGNOSTICS</span><h3>Tests and services</h3></div><span className="soft-icon" aria-hidden="true">⌕</span></div>
-          {hospital.diagnostics?.length ? (
-            <div className="service-list">
-              {hospital.diagnostics.map((item) => <div className="service-row" key={item.name}><span className="service-icon" aria-hidden="true">✚</span><div><strong>{item.name}</strong><small>Result available · {item.resultTime || "Not provided"}</small></div><span>{formatRupees(item.fee)}</span></div>)}
-            </div>
-          ) : <p className="muted">No diagnostic services listed.</p>}
-        </section>
-      </div>
+        </div>
+      </header>
+      <section className="doctor-profile panel" id={showSectionNavigation ? "doctor-details" : undefined}>
+        <div className="doctor-photo"><DoctorPortrait /></div>
+        <div className="doctor-profile-copy">
+          <span className="section-kicker">MAIN DOCTOR</span>
+          <h3>{hospital.doctorName || "Doctor details not provided"}</h3>
+          <div className="doctor-credentials">
+            <p>{hospital.doctorDegree || "Specialization not listed"}</p>
+            <small>{hospital.doctorEducation || "Education not listed"}</small>
+          </div>
+          <div className="consultation-fees">
+            <span className="section-kicker">CONSULTATION FEES</span>
+            <FeeList rows={[
+              ["First visit", hospital.firstVisitFee],
+              ["Return within 30 days", hospital.followUpFee],
+            ]} />
+          </div>
+        </div>
+      </section>
+      <section className="diagnostic-panel hospital-services-panel" id={showSectionNavigation ? "diagnostic-services" : undefined}>
+        <div className="section-title-row"><div><span className="section-kicker">CARE & DIAGNOSTICS</span><h3>Tests and services</h3></div></div>
+        {hospital.diagnostics?.length ? (
+          <div className="service-list">
+            {hospital.diagnostics.map((item) => <div className="service-row" key={item.name}><span className="service-icon" aria-hidden="true">✚</span><div><strong>{item.name}</strong><small>Result available · {item.resultTime || "Not provided"}</small></div><span>{formatRupees(item.fee)}</span></div>)}
+          </div>
+        ) : <p className="muted">No diagnostic services listed.</p>}
+      </section>
       <section className="room-section" id={showSectionNavigation ? "room-charges" : undefined}>
         <div className="section-title-row"><div><span className="section-kicker">ROOM & BED CHARGES</span><h3>Comfortable stay, clear pricing</h3></div><small>Charges per day · confirm inclusions with the hospital</small></div>
         {roomOptions.length ? (
@@ -183,17 +183,41 @@ const HospitalProfile = ({ hospital, showSectionNavigation }) => {
   );
 };
 
+const DoctorPortrait = () => {
+  return (
+    <svg viewBox="0 0 160 190" role="img" aria-label="Illustration of a doctor">
+      <rect width="160" height="190" rx="18" fill="#e7f2f0" />
+      <circle cx="129" cy="31" r="17" fill="#fff" opacity=".55" />
+      <path d="M20 190v-20c0-25 20-44 45-44h30c25 0 45 19 45 44v20Z" fill="#f1f5f8" />
+      <path d="M70 108h20v22c-5 6-15 6-20 0Z" fill="#c78368" />
+      <ellipse cx="80" cy="73" rx="33" ry="39" fill="#d9a083" />
+      <path d="M47 72c-6-29 8-51 33-52 27-1 38 21 34 51l-4 29-10 15-5-32c-12 1-26-5-38-17l-3 49-10-16Z" fill="#373945" />
+      <path d="M55 76c0 25 11 43 25 43s25-18 25-43" fill="#e2ad91" />
+      <path d="M67 78h1m25 0h1" stroke="#403e43" strokeLinecap="round" strokeWidth="4" />
+      <path d="M75 96c4 3 8 3 12 0" fill="none" stroke="#a9655d" strokeLinecap="round" strokeWidth="2" />
+      <path d="m48 148 23 22 9-18 9 18 23-22" fill="#fff" stroke="#d8e0e8" strokeWidth="2" />
+      <path d="M80 152v31m0-20c-13 0-18-10-18-18v-4" fill="none" stroke="#4c8195" strokeLinecap="round" strokeWidth="3" />
+      <circle cx="62" cy="138" r="4" fill="#4c8195" />
+      <path d="M107 150v20m0 0c0 8-11 8-11 0s11-8 11 0" fill="none" stroke="#4c8195" strokeLinecap="round" strokeWidth="3" />
+    </svg>
+  );
+};
+
 const RoomIllustration = () => {
   return (
     <svg viewBox="0 0 260 96" aria-hidden="true">
-      <rect width="260" height="96" rx="13" fill="transparent" />
-      <rect x="21" y="17" width="70" height="52" rx="7" fill="#fff" opacity=".82" />
-      <path d="M28 25h56v36H28z" fill="#dce9f5" />
-      <path d="M56 25v36M28 43h56" stroke="#fff" strokeWidth="4" />
-      <rect x="128" y="29" width="98" height="36" rx="6" fill="#fff" />
-      <rect x="140" y="19" width="36" height="19" rx="7" fill="#dce9f5" />
-      <path d="M125 64h108M133 64v15M222 64v15" stroke="#52667e" strokeLinecap="round" strokeWidth="5" />
-      <path d="M107 77h139" stroke="#b4c3d4" strokeWidth="3" />
+      <rect width="260" height="96" rx="13" fill="#edf4f8" />
+      <path d="M0 77h260v19H0z" fill="#dce5eb" />
+      <rect x="18" y="13" width="58" height="45" rx="4" fill="#fff" />
+      <path d="M23 18h48v35H23z" fill="#cfe4ef" />
+      <path d="M47 18v35M23 35h48" stroke="#fff" strokeWidth="3" />
+      <path d="M89 72h145" stroke="#596e82" strokeLinecap="round" strokeWidth="5" />
+      <path d="M97 55h125c5 0 9 4 9 9v9H94v-9c0-5 1-9 3-9Z" fill="#88b2c2" />
+      <rect x="102" y="46" width="42" height="15" rx="6" fill="#fff" />
+      <path d="M92 54v26m132-26v26" stroke="#52667e" strokeLinecap="round" strokeWidth="4" />
+      <path d="M88 54h8m128 0h8" stroke="#52667e" strokeLinecap="round" strokeWidth="3" />
+      <rect x="231" y="46" width="19" height="26" rx="3" fill="#c5d7cf" />
+      <path d="M240 46V34m0 9c-8-1-10-7-10-11m10 11c8-1 10-7 10-11" fill="none" stroke="#718f7b" strokeLinecap="round" strokeWidth="3" />
     </svg>
   );
 };

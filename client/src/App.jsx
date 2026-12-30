@@ -517,8 +517,6 @@ const App = () => {
 
       {(user || !adminMode) && <footer className="footer">
         <Brand footer />
-        <p>Confirm services, prices, and availability directly with each facility. This site does not process bookings, orders, or payments.</p>
-        <a href="#top" onClick={(event) => { event.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Back to top ↑</a>
       </footer>}
       </div>
     </div>
