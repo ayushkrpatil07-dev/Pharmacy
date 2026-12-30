@@ -195,7 +195,7 @@ router.patch("/users/:id", requireAuth, allowRoles("admin"), async (request, res
   }
 });
 
-function publicUser(user) {
+const publicUser = (user) => {
   return {
     id: user.id || user._id?.toString(),
     name: user.name,
@@ -203,9 +203,9 @@ function publicUser(user) {
     role: user.role,
     pharmacy: user.pharmacy || null,
   };
-}
+};
 
-function manageableUser(user) {
+const manageableUser = (user) => {
   return {
     id: user.id || user._id?.toString(),
     name: user.name,
@@ -216,11 +216,11 @@ function manageableUser(user) {
     isActive: user.isActive,
     createdAt: user.createdAt,
   };
-}
+};
 
-function isLoopbackRequest(request) {
+const isLoopbackRequest = (request) => {
   const address = request.socket.remoteAddress;
   return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-}
+};
 
 export default router;

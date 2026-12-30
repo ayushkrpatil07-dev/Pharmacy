@@ -12,6 +12,7 @@ import Prescription from "./models/Prescription.js";
 import PrivateDocument from "./models/PrivateDocument.js";
 import Sale from "./models/Sale.js";
 import authRoutes from "./routes/auth.js";
+import facilityRoutes from "./routes/facilities.js";
 import operationsRoutes from "./routes/operations.js";
 import { recordAudit } from "./services/audit.js";
 import { deletePrivateFile, isAllowedFile, savePrivateFile } from "./services/privateFiles.js";
@@ -45,12 +46,24 @@ const publicPrescriptionUpload = multer({
   },
 });
 
-app.use(helmet({ contentSecurityPolicy: process.env.NODE_ENV === "production" }));
+const contentSecurityPolicy = process.env.NODE_ENV === "production"
+  ? {
+    directives: {
+      "script-src": ["'self'"],
+      "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      "img-src": ["'self'", "data:", "blob:"],
+      "connect-src": ["'self'"],
+    },
+  }
+  : false;
+
+app.use(helmet({ contentSecurityPolicy }));
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173", credentials: true }));
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
 app.use("/api/auth", authRoutes);
+app.use("/api", facilityRoutes);
 app.use("/api/operations", operationsRoutes);
 
 app.get("/api/health", (_request, response) => {
@@ -63,7 +76,7 @@ app.get("/api/health", (_request, response) => {
 app.get("/api/pharmacies", async (_request, response, next) => {
   try {
     const pharmacy = await Pharmacy.findOne({ isActive: true })
-      .select("name city area about address latitude longitude phone email pharmacistName licenseNumber")
+      .select("name city area about address phone email pharmacistName licenseNumber")
       .sort({ createdAt: 1 })
       .lean();
     const data = pharmacy ? [pharmacy] : [];
@@ -305,8 +318,8 @@ app.use((error, _request, response, _next) => {
   response.status(500).json({ error: "An unexpected server error occurred." });
 });
 
-function escapeRegex(value) {
+const escapeRegex = (value) => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+};
 
 export default app;

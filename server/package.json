@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "seed": "node src/seed.js",
     "seed:demo": "node src/seedDemoProducts.js",
+    "seed:facilities": "node src/seedFacilities.js",
     "bootstrap:admin": "node src/bootstrapAdmin.js",
     "test": "node --test"
   },

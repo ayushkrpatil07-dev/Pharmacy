@@ -3,6 +3,8 @@ import { after, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import app from "../src/app.js";
+import Hospital from "../src/models/Hospital.js";
+import Lab from "../src/models/Lab.js";
 import Medicine from "../src/models/Medicine.js";
 import Pharmacy from "../src/models/Pharmacy.js";
 import User from "../src/models/User.js";
@@ -51,6 +53,20 @@ test("staff operations require an authenticated session", async () => {
   const response = await request(app).get("/api/operations/dashboard");
 
   assert.equal(response.status, 401);
+});
+
+test("hospital and lab admin operations require an authenticated session", async () => {
+  const [hospitalList, hospitalResponse, labList, labResponse] = await Promise.all([
+    request(app).get("/api/operations/hospitals"),
+    request(app).post("/api/operations/hospitals").send({ name: "Example Hospital" }),
+    request(app).get("/api/operations/labs"),
+    request(app).post("/api/operations/labs").send({ name: "Example Lab" }),
+  ]);
+
+  assert.equal(hospitalList.status, 401);
+  assert.equal(hospitalResponse.status, 401);
+  assert.equal(labList.status, 401);
+  assert.equal(labResponse.status, 401);
 });
 
 test("session endpoint reports an anonymous session without returning an authorization error", async () => {
@@ -106,26 +122,63 @@ test("medical-store products accept meaningful categories without medicine expir
   await product.validate();
 });
 
-test("pharmacy coordinates are limited to valid latitude and longitude ranges", async () => {
-  const pharmacy = new Pharmacy({
-    slug: "coordinate-test",
-    name: "Coordinate Test Pharmacy",
-    latitude: 18.5204,
-    longitude: 73.8567,
+test("pharmacy, hospital, and lab profiles only store plain addresses", async () => {
+  for (const Model of [Pharmacy, Hospital, Lab]) {
+    assert.equal(Model.schema.path("latitude"), undefined);
+    assert.equal(Model.schema.path("longitude"), undefined);
+  }
+});
+
+test("hospital records support doctor fees, diagnostic services, and room charges", async () => {
+  const hospital = new Hospital({
+    name: "Example Hospital",
+    address: "Pune, Maharashtra",
+    doctorName: "Dr. Example",
+    doctorEducation: "Medical graduate",
+    doctorDegree: "MBBS",
+    firstVisitFee: 500,
+    followUpFee: 250,
+    diagnostics: [{ name: "ECG", fee: 300, resultTime: "Same day" }],
+    roomCharges: [
+      { name: "ICU", fee: 5000 },
+      { name: "Private room", fee: 2500 },
+    ],
   });
-  const invalidPharmacy = new Pharmacy({
-    slug: "invalid-coordinate-test",
-    name: "Invalid Coordinate Pharmacy",
-    latitude: 95,
-    longitude: 181,
+  const invalidHospital = new Hospital({
+    name: "Invalid Hospital",
+    address: "Pune, Maharashtra",
+    diagnostics: [{ name: "ECG", fee: 300, resultTime: "" }],
+    roomCharges: [{ name: "ICU", fee: -1 }],
   });
 
-  await pharmacy.validate();
-  await assert.rejects(invalidPharmacy.validate(), (error) => {
-    assert.ok(error.errors.latitude);
-    assert.ok(error.errors.longitude);
-    return true;
+  await hospital.validate();
+  await assert.rejects(invalidHospital.validate());
+});
+
+test("hospital records enforce one active listing with a partial unique index", () => {
+  const hasHospitalSingletonIndex = Hospital.schema.indexes().some(([keys, options]) =>
+    keys.singletonKey === 1 &&
+    options.unique === true &&
+    options.partialFilterExpression?.singletonKey === "primary" &&
+    options.partialFilterExpression?.isActive === true);
+
+  assert.equal(hasHospitalSingletonIndex, true);
+});
+
+test("lab records require test fees and expected result times", async () => {
+  const lab = new Lab({
+    name: "Example Lab",
+    address: "Pune, Maharashtra",
+    tests: [{ name: "Complete Blood Count", fee: 350, resultTime: "Same day" }],
   });
+  const invalidLab = new Lab({
+    name: "Invalid Lab",
+    address: "Pune, Maharashtra",
+    tests: [{ name: "Complete Blood Count", fee: -1, resultTime: "" }],
+  });
+
+  await lab.validate();
+  await assert.rejects(invalidLab.validate());
 });
 
 test("pharmacy creation requires an authenticated administrator", async () => {

@@ -26,11 +26,11 @@ export const sessionCookie = {
   maxAge: 8 * 60 * 60 * 1000,
 };
 
-export function createToken(user) {
+export const createToken = (user) => {
   return jwt.sign({ sub: user.id }, secret, { expiresIn: "8h" });
-}
+};
 
-export async function requireAuth(request, response, next) {
+export const requireAuth = async (request, response, next) => {
   const token = request.cookies?.session;
   if (!token) return response.status(401).json({ error: "Sign in to continue." });
 
@@ -48,9 +48,9 @@ export async function requireAuth(request, response, next) {
     }
     next(error);
   }
-}
+};
 
-export function allowRoles(...roles) {
+export const allowRoles = (...roles) => {
   return (request, response, next) => {
     if (!request.user) return response.status(401).json({ error: "Sign in to continue." });
     if (!roles.includes(request.user.role)) {
@@ -58,11 +58,11 @@ export function allowRoles(...roles) {
     }
     next();
   };
-}
+};
 
-export function pharmacyScope(request, requestedId) {
+export const pharmacyScope = (request, requestedId) => {
   if (request.user.role === "admin") return requestedId || request.user.pharmacy;
   if (!request.user.pharmacy) return null;
   if (requestedId && requestedId.toString() !== request.user.pharmacy.toString()) return null;
   return request.user.pharmacy;
-}
+};

@@ -6,17 +6,26 @@ A public React storefront for one pharmacy, with an Express and MongoDB backend 
 
 ## Simplified user flow
 
-1. **Public storefront:** visitors can search medicines and medical-store products and see the pharmacy's name, licence number, address, selected map pin, prices, stock, and last-updated date. No customer account is required.
+1. **Public services:** visitors start at three modules—Pharmacy, Hospital, and Lab. No customer account is required. Pharmacy lists medicines and store products; Hospital lists doctor qualifications, consultation fees, diagnostic services, and room charges; Lab lists tests, fees, and expected result times.
 2. **Product estimate:** visitors can select medicines or store products and quantities, then use the browser print dialog's “Save as PDF” option. This is only an estimate; the site does not accept orders or payments.
 3. **Contact and prescription photo:** visitors can send a general enquiry or, with explicit consent, submit a JPEG/PNG prescription image and contact details. Prescription uploads are private and visible to the administrator only.
-4. **Admin:** the single administrator signs in, maintains the one pharmacy profile, selects the shop pin on Google Maps, manages medicines and non-medicine store products, and reviews enquiries and prescription uploads.
+4. **Admin:** the single administrator signs in and manages Pharmacy, Hospital, and Lab listings, as well as enquiries and prescription uploads. Hospital and Lab records can be added, updated, or removed from public listings.
 
-The simplified admin sidebar exposes only the essential pharmacy workflow. Other operational routes remain protected and are not part of the public interface. Pharmacy, medicine, licence, stock, and expiry details must be accurate and independently verified.
+The admin sidebar exposes the essential Pharmacy, Hospital, and Lab modules alongside contact and prescription review. Other operational routes remain protected and are not part of the public interface. Pharmacy, medicine, facility, doctor, price, stock, and expiry details must be accurate and independently verified.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+
 - MongoDB (local standalone)
+
+## Code layout
+
+- `client/src/App.jsx` coordinates application state and navigation; service and pharmacy screens live in their own page files.
+- `client/src/components/common/` contains reusable form fields and service cards; `components/layout/` contains the shared brand.
+- `client/src/pages/public/`, `pages/admin/`, and `pages/pharmacy/` group screens by who uses them and what they manage.
+- `client/src/constants/` contains shared product categories; `client/src/lib/` contains shared client utilities such as API requests.
+- `server/src/routes/` maps HTTP endpoints; `server/src/controllers/` handles facility requests; `server/src/middleware/` contains authentication checks; `server/src/models/` defines MongoDB records; and `server/src/services/` contains shared server operations.
+- JavaScript functions in client and server source are written as arrow functions.
 
 ## Run locally
 
@@ -31,7 +40,9 @@ npm start
 
 By default, the seed command and API use `mongodb://127.0.0.1:27017/pharmacy_marketplace`. The seed command does not create catalog entries; it archives the known fictional pharmacy, medicine, and supplier records from earlier versions while preserving their history. On macOS, `npm start` opens the frontend in Google Chrome. Use the `Local` URL printed by Vite if port 5173 is already occupied. Stop any earlier dev-server instance with Ctrl+C before starting another to avoid an `EADDRINUSE` error on port 4000. The API is at `http://localhost:4000`; `npm run dev` is an alias for `npm start`.
 
-After creating the admin and pharmacy profile, `npm run seed:demo` adds 10 example medicines and 10 medical-store products to the local catalogue. It is idempotent and only connects to local MongoDB; it refuses remote database URIs. The demo prices, brands, quantities, and dates are illustrative and must be replaced or checked before real use.
+After creating the admin and pharmacy profile, `npm run seed:demo` adds 10 example medicines and 10 medical-store products to the local catalogue. It is idempotent and only connects to local MongoDB; it refuses remote database URIs. The example prices, brands, quantities, and dates are illustrative and must be replaced or checked before real use.
+
+To populate the local Hospital and Lab pages with fictional example information, run `npm run seed:facilities`. This command is idempotent and refuses remote database URIs. Example listings are visibly marked on the website and can be edited or removed from the admin workspace; replace them with verified facility information before public use.
 
 To run only the frontend from `client/`, use `npm start` there and run the API separately from the repository root with `npm run dev --workspace server`.
 
@@ -56,16 +67,18 @@ Use a unique strong password of at least 12 characters. `admin@example.test` is 
 
 For local development, select **Admin**, then **Create the first admin**. Enter the first admin's name, email, and password. The form works only from a local development server, disappears after one admin exists, and the API rejects later attempts. Do not expose the development server to the internet. In production, create the first admin with the server-side bootstrap command above; public first-admin sign-up is disabled.
 
-In the admin workspace, save the pharmacy's name, licence number, full address, and contact details, then select the exact shop pin in the map. Add medicines with a category, name, company, price, quantity, expiry date, and optional image. Non-medicine store products use product categories and do not require expiry dates. Products missing a name or price stay hidden as drafts. The public catalogue shows the product's last-updated date. Public product images (JPEG, PNG, or WebP, up to 3 MB) are stored in the ignored local `server/product-images/` directory. Prescription photos (JPEG/PNG, up to 5 MB) are stored separately under `server/private-uploads/` and are only served to the authenticated admin. Set `PRODUCT_IMAGE_DIR` and `PRIVATE_UPLOAD_DIR` to persistent storage locations before production use.
+In the admin workspace, save the pharmacy's name, licence number, full address, and contact details. Pharmacy, Hospital, and Lab profiles use ordinary address fields; addresses are displayed as text and are not linked to a map service. Add medicines with a category, name, company, price, quantity, expiry date, and optional image. Non-medicine store products use product categories and do not require expiry dates. Products missing a name or price stay hidden as drafts. The public catalogue shows the product's last-updated date. Public product images (JPEG, PNG, or WebP, up to 3 MB) are stored in the ignored local `server/product-images/` directory. Prescription photos (JPEG/PNG, up to 5 MB) are stored separately under `server/private-uploads/` and are only served to the authenticated admin. Set `PRODUCT_IMAGE_DIR` and `PRIVATE_UPLOAD_DIR` to persistent storage locations before production use.
 
-The interactive map uses Google Maps JavaScript API. Enable that API and billing in Google Cloud, create a browser key restricted to the site's allowed HTTP referrers and the Maps JavaScript API, then set `VITE_GOOGLE_MAPS_API_KEY` in the ignored `client/.env.local` file for local development. The key is included in frontend code, so restrict it by referrer and API; do not treat it as a server secret or put it in source control. The public “View location” button uses the saved latitude and longitude to open Google Maps at the selected pin.
+Hospital records include the hospital's contact details, main doctor's name, education, degree, first-visit fee, and follow-up fee within 30 days. Diagnostic tests (including their fees and expected result times) and room types with daily charges can be added, edited, and deleted individually. Only one active Hospital listing is allowed; archive it before adding a replacement. Lab records include a test name, fee, and expected result time. The new Lab form starts with 10 illustrative example tests; these sample prices and turnaround times are not verified and must be checked with the actual laboratory before saving or publishing. Facility information and prices are supplied by the administrator and should be confirmed directly with the facility.
 
 ## Key API routes
 
 - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
 - `POST /api/auth/staff`, `GET /api/auth/users`, `PATCH /api/auth/users/:id` — admin-only account management
-- `GET /api/pharmacies`, `GET /api/medicines`, `GET /api/medicines/:id/image`, `POST /api/enquiries`, `POST /api/prescriptions`
-- `GET /api/operations/pharmacies`, `POST /api/operations/pharmacies` — admin pharmacy profile and pin coordinates
+- `GET /api/pharmacies`, `GET /api/medicines`, `GET /api/medicines/:id/image`, `GET /api/hospitals`, `GET /api/labs`, `POST /api/enquiries`, `POST /api/prescriptions`
+- `GET/POST /api/operations/pharmacies`, `PATCH /api/operations/pharmacies/:id/profile` — admin pharmacy profile
+- `GET/POST /api/operations/hospitals`, `PUT/DELETE /api/operations/hospitals/:id` — admin hospital directory management
+- `GET/POST /api/operations/labs`, `PUT/DELETE /api/operations/labs/:id` — admin lab directory management
 - `POST /api/medicine-searches` — records per-medicine search counts for customer searches
 - Catalogue, pharmacy-directory, medicine-image, and enquiry endpoints are public. Prescription-photo submissions require a name, phone number, consent, and JPEG/PNG image; uploaded health information is private and accessible only in the authenticated admin workspace. Public auth endpoints include admin login, local-development-only first-admin setup, logout, session status, and health checks. Customer registration and sign-in are not supported.
 - Visitors can choose product quantities and use the browser print dialog's “Save as PDF” option to create a summary with quantities, unit prices, and a calculated total. This is a catalogue estimate, not an order or invoice.
@@ -73,7 +86,7 @@ The interactive map uses Google Maps JavaScript API. Enable that API and billing
 - `/api/operations/enquiries`, `/prescriptions`, `/sales`, `/returns`, `/reports`, `/audit`
 - `GET /api/health`
 
-All operational routes require a session and check roles. The simplified sidebar exposes only the medicine catalogue and customer contact pages; other protected operational routes listed above remain backend-only. Medicine deletion archives the catalogue record to preserve history. Prescription and licence files are limited to PDF/JPEG/PNG and 5 MB, stored outside the public web root, and require an authorized session to download.
+All operational routes require a session and check roles. The sidebar exposes the dashboard, Pharmacy, Hospital, Lab, and essential customer-contact workflows; other protected operational routes listed above remain backend-only. Medicine deletion archives the catalogue record to preserve history. Prescription and licence files are limited to PDF/JPEG/PNG and 5 MB, stored outside the public web root, and require an authorized session to download.
 
 ## Local document and data handling
 
@@ -131,9 +144,8 @@ The frontend calls `/api` on the same origin. The root `vercel.json` proxies tho
 1. In `vercel.json`, replace the entire rewrite destination with `https://<your-service>.onrender.com/api/:path*`, using your Render service's actual hostname.
 2. Push that change to GitHub.
 3. Import the same GitHub repository into Vercel. Use the repository root (`.`) as **Root Directory**. The checked-in `vercel.json` sets the install command, build command, output directory, and `/api` rewrite.
-4. Add `VITE_GOOGLE_MAPS_API_KEY` in Vercel's project environment variables, restricted to the deployed site domains; redeploy after setting it.
-5. Deploy and note the production Vercel origin. If it differs from the value configured in Render's `CLIENT_ORIGIN`, update that variable and redeploy the Render service.
-6. Open the Vercel site and verify the public catalogue, product update dates, pharmacy details, and Google Maps pin link. Sign in to the admin workspace and verify pin selection, profile editing, and private prescription previews. Confirm the Render `/api/health` response still reports a connected database.
+4. Deploy and note the production Vercel origin. If it differs from the value configured in Render's `CLIENT_ORIGIN`, update that variable and redeploy the Render service.
+5. Open the Vercel site and verify the public catalogue, product update dates, pharmacy address, and private prescription previews. Sign in to the admin workspace and verify profile editing. Confirm the Render `/api/health` response still reports a connected database.
 
 ### 4. Create the first production admin
 

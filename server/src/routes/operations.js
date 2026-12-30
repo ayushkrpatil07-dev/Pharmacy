@@ -21,6 +21,7 @@ import { deletePrivateFile, isAllowedFile, readPrivateFile, savePrivateFile } fr
 import { deleteProductImage, isAllowedProductImage, saveProductImage } from "../services/productImages.js";
 
 const router = Router();
+const wrap = (handler) => (request, response, next) => Promise.resolve(handler(request, response, next)).catch(next);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -126,7 +127,7 @@ router.get("/dashboard", allowRoles(...staffRoles), wrap(async (request, respons
 
 router.get("/pharmacies", allowRoles("admin"), wrap(async (_request, response) => {
   const data = await Pharmacy.find({ isActive: true })
-    .select("name city area address latitude longitude pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
     .sort({ createdAt: 1 })
     .limit(1)
@@ -147,7 +148,7 @@ router.post("/pharmacies", allowRoles("admin"), wrap(async (request, response) =
   if (await Pharmacy.exists({ isActive: true })) {
     return response.status(409).json({ error: "This account can manage one active pharmacy only." });
   }
-  const profileError = validatePharmacyProfile(profile, { requireLocation: true });
+  const profileError = validatePharmacyProfile(profile);
   if (profileError) return response.status(400).json({ error: profileError });
   const pharmacy = await Pharmacy.create({
     slug: "pharmaconnect-main-shop",
@@ -163,7 +164,7 @@ router.get("/my-pharmacy", allowRoles(...staffRoles), wrap(async (request, respo
   if (!scope) return;
   const filter = scope === "all" ? { isActive: true } : { _id: scope, isActive: true };
   const data = await Pharmacy.find(filter)
-    .select("name city area address latitude longitude pharmacistName licenseNumber licenseDocument phone email about")
+    .select("name city area address pharmacistName licenseNumber licenseDocument phone email about")
     .populate({ path: "licenseDocument", select: "originalName contentType" })
     .sort({ name: 1 })
     .lean();
@@ -175,7 +176,7 @@ router.patch("/pharmacies/:id/profile", allowRoles("admin", "manager"), wrap(asy
   const pharmacy = await Pharmacy.findById(request.params.id);
   if (!pharmacy) return response.status(404).json({ error: "Pharmacy not found." });
   if (!canAccessPharmacy(request, pharmacy.id)) return response.status(403).json({ error: "You cannot manage this pharmacy." });
-  const profileError = validatePharmacyProfile(request.body || {}, { requireLocation: true });
+  const profileError = validatePharmacyProfile(request.body || {});
   if (profileError) return response.status(400).json({ error: profileError });
   for (const [field, value] of Object.entries(pickPharmacyProfile(request.body || {}))) {
     if (request.body?.[field] !== undefined) {
@@ -771,11 +772,7 @@ router.get("/audit", allowRoles("admin", "manager"), wrap(async (request, respon
   });
 }));
 
-function wrap(handler) {
-  return (request, response, next) => Promise.resolve(handler(request, response, next)).catch(next);
-}
-
-function requirePharmacy(request, response, requestedId) {
+const requirePharmacy = (request, response, requestedId) => {
   if (requestedId && !mongoose.isValidObjectId(requestedId)) {
     response.status(400).json({ error: "Invalid pharmacy id." });
     return null;
@@ -787,12 +784,12 @@ function requirePharmacy(request, response, requestedId) {
     return null;
   }
   return pharmacy.toString();
-}
+};
 
-function canAccessPharmacy(request, pharmacyId) {
+const canAccessPharmacy = (request, pharmacyId) => {
   return request.user.role === "admin" ||
     Boolean(request.user.pharmacy && request.user.pharmacy.toString() === pharmacyId.toString());
-}
+};
 
 const pharmacyProfileMaxLengths = {
   name: 150,
@@ -806,7 +803,7 @@ const pharmacyProfileMaxLengths = {
   about: 1500,
 };
 
-function validatePharmacyProfile(input, { requireLocation = false } = {}) {
+const validatePharmacyProfile = (input) => {
   for (const [field, maxLength] of Object.entries(pharmacyProfileMaxLengths)) {
     if (input[field] !== undefined &&
       (typeof input[field] !== "string" || input[field].trim().length > maxLength)) {
@@ -815,47 +812,24 @@ function validatePharmacyProfile(input, { requireLocation = false } = {}) {
   }
   if (input.name !== undefined && input.name.trim().length < 2) return "Shop name must have at least two characters.";
   if (input.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) return "Enter a valid pharmacy email.";
-  const hasLatitude = input.latitude !== undefined && input.latitude !== null && input.latitude !== "";
-  const hasLongitude = input.longitude !== undefined && input.longitude !== null && input.longitude !== "";
-  if (hasLatitude !== hasLongitude) return "Select a location pin on the map.";
-  if (hasLatitude) {
-    if (!["string", "number"].includes(typeof input.latitude) ||
-        !["string", "number"].includes(typeof input.longitude) ||
-        (typeof input.latitude === "string" && !input.latitude.trim()) ||
-        (typeof input.longitude === "string" && !input.longitude.trim())) {
-      return "Select valid map coordinates.";
-    }
-    const latitude = Number(input.latitude);
-    const longitude = Number(input.longitude);
-    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-        !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-      return "Select valid map coordinates.";
-    }
-  } else if (requireLocation) {
-    return "Select the pharmacy location on the map before saving.";
-  }
   return "";
-}
+};
 
-function pickPharmacyProfile(input) {
+const pickPharmacyProfile = (input) => {
   const fields = Object.fromEntries(
     Object.keys(pharmacyProfileMaxLengths)
       .filter((field) => typeof input[field] === "string")
       .map((field) => [field, input[field].trim()]),
   );
-  if (input.latitude !== undefined && input.longitude !== undefined) {
-    fields.latitude = Number(input.latitude);
-    fields.longitude = Number(input.longitude);
-  }
   return fields;
-}
+};
 
-async function activePharmacyFilter(scope) {
+const activePharmacyFilter = async (scope) => {
   if (scope !== "all") return { pharmacy: scope };
   return { pharmacy: { $in: await Pharmacy.distinct("_id", { isActive: true }) } };
-}
+};
 
-function validMedicine(input) {
+const validMedicine = (input) => {
   const optionalText = (value, maxLength) => value === undefined || value === "" ||
     (typeof value === "string" && value.trim().length <= maxLength);
   const priceMissing = input.price === undefined || input.price === null ||
@@ -871,9 +845,9 @@ function validMedicine(input) {
     (input.productType === undefined || productTypes.includes(input.productType)) &&
     (input.category === undefined || input.category === "" || productCategories.includes(input.category)) &&
     priceValid;
-}
+};
 
-function validSimpleInventoryInput(input) {
+const validSimpleInventoryInput = (input) => {
   const quantityMissing = input.quantity === undefined || input.quantity === null ||
     (typeof input.quantity === "string" && input.quantity.trim() === "");
   const quantity = quantityMissing ? 0 : Number(input.quantity);
@@ -888,9 +862,9 @@ function validSimpleInventoryInput(input) {
       ? Number.isFinite(expiryDate.getTime()) && expiryDate > new Date()
       : expiryMissing) &&
     ((input.productType === "store_product" || quantity === 0) || Boolean(expiryDate));
-}
+};
 
-function validUpdatedMedicine(medicine) {
+const validUpdatedMedicine = (medicine) => {
   return typeof medicine.name === "string" && medicine.name.trim().length <= 150 &&
     typeof medicine.genericName === "string" && medicine.genericName.trim().length <= 150 &&
     typeof medicine.manufacturer === "string" && medicine.manufacturer.trim().length <= 150 &&
@@ -902,17 +876,17 @@ function validUpdatedMedicine(medicine) {
     (medicine.expiryDate === null || (medicine.expiryDate instanceof Date && Number.isFinite(medicine.expiryDate.getTime()))) &&
     (medicine.productType === "store_product" || !medicine.usesSimpleInventory || medicine.stock === 0 ||
       (medicine.expiryDate instanceof Date && medicine.expiryDate > new Date()));
-}
+};
 
-function validBatchInput(batchNumber, expiryDate, quantity, price) {
+const validBatchInput = (batchNumber, expiryDate, quantity, price) => {
   return typeof batchNumber === "string" && batchNumber.trim().length > 0 &&
     typeof expiryDate === "string" && Number.isFinite(Date.parse(expiryDate)) &&
     new Date(expiryDate) > new Date() &&
     Number.isInteger(Number(quantity)) && Number(quantity) > 0 && Number(quantity) <= 1_000_000 &&
     Number.isFinite(Number(price)) && Number(price) >= 0;
-}
+};
 
-async function consumeBatchStock(medicine, pharmacyId, quantity) {
+const consumeBatchStock = async (medicine, pharmacyId, quantity) => {
   const batches = await Batch.find({
     medicine: medicine.id,
     pharmacy: pharmacyId,
@@ -935,37 +909,37 @@ async function consumeBatchStock(medicine, pharmacyId, quantity) {
     remaining -= take;
   }
   return consumed;
-}
+};
 
-async function restoreBatchStock(batches) {
+const restoreBatchStock = async (batches) => {
   for (const batch of batches) {
     await Batch.updateOne({ _id: batch.batchId }, { $inc: { quantity: batch.quantity } });
   }
-}
+};
 
-function startOfToday() {
+const startOfToday = () => {
   const date = new Date();
   date.setUTCHours(0, 0, 0, 0);
   return date;
-}
+};
 
-function startOfMonth() {
+const startOfMonth = () => {
   const date = new Date();
   date.setUTCDate(1);
   date.setUTCHours(0, 0, 0, 0);
   return date;
-}
+};
 
-function daysFromNow(days) {
+const daysFromNow = (days) => {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-}
+};
 
-function safeFilename(filename) {
+const safeFilename = (filename) => {
   return pathSafe(filename).slice(0, 150) || "document";
-}
+};
 
-function pathSafe(filename) {
+const pathSafe = (filename) => {
   return filename.replace(/[^\w.-]/g, "_").replace(/^\.+/, "");
-}
+};
 
 export default router;

@@ -26,6 +26,15 @@ const demoItems = [
   { sku: "PC-DEMO-PROD-010", productType: "store_product", name: "Baby Diapers Pack", genericName: "Not applicable", category: "Baby care", strength: "Small pack", price: 299, stock: 10 },
 ];
 
+const isLocalMongoUri = (uri) => {
+  try {
+    const hostname = new URL(uri).hostname;
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
+  } catch {
+    return false;
+  }
+};
+
 const localMongoUri = "mongodb://127.0.0.1:27017/pharmacy_marketplace";
 const mongoUri = process.env.MONGODB_URI || localMongoUri;
 
@@ -48,7 +57,7 @@ try {
           $setOnInsert: {
             ...item,
             pharmacy: pharmacy._id,
-            manufacturer: "Demo Healthcare",
+            manufacturer: "Care Essentials",
             price: item.price,
             stock: item.stock,
             expiryDate: isMedicine ? new Date(Date.UTC(2028, 5 + (index % 6), 28)) : null,
@@ -62,6 +71,11 @@ try {
       },
     };
   }), { ordered: true });
+  await Medicine.updateMany(
+    { sku: { $in: demoItems.map((item) => item.sku) }, manufacturer: "Demo Healthcare" },
+    { $set: { manufacturer: "Care Essentials" } },
+    { timestamps: false },
+  );
   const demoCount = await Medicine.countDocuments({
     pharmacy: pharmacy._id,
     sku: { $in: demoItems.map((item) => item.sku) },
@@ -75,13 +89,4 @@ try {
   process.exitCode = 1;
 } finally {
   await mongoose.disconnect();
-}
-
-function isLocalMongoUri(uri) {
-  try {
-    const hostname = new URL(uri).hostname;
-    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
-  } catch {
-    return false;
-  }
 }
